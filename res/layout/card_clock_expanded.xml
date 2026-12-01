@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/card_clock_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:minHeight="84dp"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:background="@drawable/bg_card_clock"
+    android:paddingStart="22dp"
+    android:paddingEnd="18dp"
+    android:paddingTop="16dp"
+    android:paddingBottom="16dp">
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextClock
+            android:id="@+id/card_live_time"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:singleLine="true"
+            android:includeFontPadding="false"
+            android:format24Hour="HH:mm:ss"
+            android:format12Hour="h:mm:ss a"
+            android:textSize="25dp"
+            android:fontFamily="sec"
+            android:textFontWeight="700"
+            android:fontFeatureSettings="tnum"
+            android:textColor="#FAFAFC" />
+
+        <TextClock
+            android:id="@+id/card_live_date"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingTop="2dp"
+            android:singleLine="true"
+            android:includeFontPadding="false"
+            android:format24Hour="EEEE, d MMMM"
+            android:format12Hour="EEEE, d MMMM"
+            android:textSize="13dp"
+            android:fontFamily="sec"
+            android:textFontWeight="500"
+            android:textColor="#A0A4B4" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/card_open_clock_btn"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_btn_open_clock"
+        android:gravity="center"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingTop="9dp"
+        android:paddingBottom="9dp"
+        android:singleLine="true"
+        android:text="Clock"
+        android:textColor="#FFFFFF"
+        android:textSize="13.5dp"
+        android:fontFamily="sec"
+        android:textFontWeight="600" />
+</LinearLayout>

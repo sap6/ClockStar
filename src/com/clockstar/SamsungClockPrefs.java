@@ -1,0 +1,612 @@
+package com.clockstar;
+
+import android.Manifest;
+import android.content.ComponentName;
+import android.content.ContentResolver;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.Typeface;
+import android.icu.text.DateTimePatternGenerator;
+import android.media.AudioManager;
+import android.provider.Settings;
+import android.telecom.TelecomManager;
+import android.text.TextPaint;
+import android.text.format.DateFormat;
+import android.util.DisplayMetrics;
+import android.util.TypedValue;
+import android.view.View;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Date;
+import java.util.LinkedHashSet;
+import java.util.Locale;
+
+public final class SamsungClockPrefs {
+    public static final String KEY_START_OFFSET_DP = "start_offset_dp";
+    public static final String KEY_END_OFFSET_DP = "end_offset_dp";
+    public static final String KEY_LAST_SIGNATURE = "last_applied_sig";
+    public static final String KEY_CALL_SETTLE_RETRIES = "call_settle_retries";
+    public static final String LAUNCHER_ALIAS_CLASS = "com.clockstar.LauncherAlias";
+
+    private static final String KEY_ORIG_SNAPSHOT_TAKEN = "orig_snapshot_taken";
+    private static final String KEY_ORIG_CLOCK_HIDDEN = "orig_clock_hidden";
+    private static final String KEY_ORIG_CLOCK_POS = "orig_clock_pos";
+
+    public static final int STATUS_BAR_LIGHT_TEXT = 0xEDFFFFFF;
+    public static final int STATUS_BAR_DARK_TEXT = 0xD91C1C1E;
+
+    private static final float BASE_SEAMLESS_START_DP = -5.0f;
+    private static final float BASE_SEAMLESS_END_DP = -5.0f;
+    private static final float CUSTOM_CHIP_SIDE_PAD_TOTAL_DP = 10.0f;
+    private static final float MAX_USABLE_CHIP_DP = 104.0f;
+
+    private static final String TOKEN_SHOW_DATE = "slimindicator_show_date";
+    private static final String TOKEN_SHOW_AMPM = "slimindicator_show_ampm";
+    private static final String TOKEN_LEFT_POS = "left_clock_position";
+    private static final String TOKEN_MIDDLE_POS = "middle_clock_position";
+    private static final String TOKEN_RIGHT_POS = "right_clock_position";
+    private static final String TOKEN_CLOCK = "clock";
+
+    public static final class ClockSpec {
+        public final String format24;
+        public final String format12;
+        public final String stockFormat24;
+        public final String stockFormat12;
+        public final String cardTime24;
+        public final String cardTime12;
+        public final String cardDatePattern;
+        public final String peekDateTitle;
+        public final float textSizeDp;
+        public final int minTextWidthPx;
+        public final int textColor;
+        public final float padStartDp;
+        public final float padEndDp;
+        public final float startMarginDp;
+        public final float endMarginDp;
+
+        public ClockSpec(
+                String format24,
+                String format12,
+                String stockFormat24,
+                String stockFormat12,
+                String cardTime24,
+                String cardTime12,
+                String cardDatePattern,
+                String peekDateTitle,
+                float textSizeDp,
+                int minTextWidthPx,
+                int textColor,
+                float padStartDp,
+                float padEndDp,
+                float startMarginDp,
+                float endMarginDp) {
+            this.format24 = format24;
+            this.format12 = format12;
+            this.stockFormat24 = stockFormat24;
+            this.stockFormat12 = stockFormat12;
+            this.cardTime24 = cardTime24;
+            this.cardTime12 = cardTime12;
+            this.cardDatePattern = cardDatePattern;
+            this.peekDateTitle = peekDateTitle;
+            this.textSizeDp = textSizeDp;
+            this.minTextWidthPx = minTextWidthPx;
+            this.textColor = textColor;
+            this.padStartDp = padStartDp;
+            this.padEndDp = padEndDp;
+            this.startMarginDp = startMarginDp;
+            this.endMarginDp = endMarginDp;
+        }
+    }
+
+    private SamsungClockPrefs() {}
+
+    public static boolean hasWriteSecureSettings(Context context) {
+        return context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    public static boolean isTelecomInCall(Context context) {
+        try {
+            if (context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE)
+                    == PackageManager.PERMISSION_GRANTED) {
+                TelecomManager tm = context.getSystemService(TelecomManager.class);
+                return tm != null && tm.isInCall();
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    public static boolean isSamsungCallMicModeActive(Context context) {
+        try {
+            ContentResolver cr = context.getContentResolver();
+            return Settings.System.getInt(cr, "mic_mode_enable", 0) == 1
+                    || Settings.System.getInt(cr, "mic_mode_wificall", 0) == 1;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static boolean isAudioInCallMode(Context context) {
+        try {
+            AudioManager am = context.getSystemService(AudioManager.class);
+            if (am == null) return false;
+            int m = am.getMode();
+            return m == AudioManager.MODE_RINGTONE
+                    || m == AudioManager.MODE_IN_CALL
+                    || m == AudioManager.MODE_IN_COMMUNICATION
+                    || m == AudioManager.MODE_CALL_SCREENING
+                    || m == AudioManager.MODE_COMMUNICATION_REDIRECT;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static boolean isAnyCallActive(Context context) {
+        return isTelecomInCall(context)
+                || isSamsungCallMicModeActive(context)
+                || isAudioInCallMode(context);
+    }
+
+    public static boolean isOnlyAudioCallModeTearDown(Context context) {
+        return !isTelecomInCall(context)
+                && !isSamsungCallMicModeActive(context)
+                && isAudioInCallMode(context);
+    }
+
+    public static boolean isLauncherIconEnabled(Context context) {
+        try {
+            ComponentName cn = new ComponentName(context.getPackageName(), LAUNCHER_ALIAS_CLASS);
+            return context.getPackageManager().getComponentEnabledSetting(cn)
+                    == PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static void setLauncherIconEnabled(Context context, boolean enabled) {
+        try {
+            ComponentName cn = new ComponentName(context.getPackageName(), LAUNCHER_ALIAS_CLASS);
+            int state =
+                    enabled
+                            ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                            : PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
+            context.getPackageManager()
+                    .setComponentEnabledSetting(cn, state, PackageManager.DONT_KILL_APP);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static boolean is24Hour(Context context) {
+        return DateFormat.is24HourFormat(context);
+    }
+
+    public static boolean isSystemDarkTheme(Context context) {
+        try {
+            int night =
+                    Settings.System.getInt(context.getContentResolver(), "display_night_theme", -1);
+            if (night != -1) return night == 1;
+        } catch (Exception ignored) {
+        }
+        return (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    public static int resolveTextColor(Context context) {
+        return isSystemDarkTheme(context) ? STATUS_BAR_LIGHT_TEXT : STATUS_BAR_DARK_TEXT;
+    }
+
+    public static float getLeftGapDp(Context context) {
+        return clampGapDp(
+                ClockChipManager.getPrefs(context).getFloat(KEY_START_OFFSET_DP, 0.0f));
+    }
+
+    public static float getRightGapDp(Context context) {
+        return clampGapDp(ClockChipManager.getPrefs(context).getFloat(KEY_END_OFFSET_DP, 0.0f));
+    }
+
+    public static void setLeftGapDp(Context context, float dpVal) {
+        ClockChipManager.getPrefs(context)
+                .edit()
+                .putFloat(KEY_START_OFFSET_DP, clampGapDp(dpVal))
+                .apply();
+    }
+
+    public static void setRightGapDp(Context context, float dpVal) {
+        ClockChipManager.getPrefs(context)
+                .edit()
+                .putFloat(KEY_END_OFFSET_DP, clampGapDp(dpVal))
+                .apply();
+    }
+
+    private static float clampGapDp(float v) {
+        if (Float.isNaN(v)) return 0.0f;
+        return Math.max(-6.0f, Math.min(16.0f, Math.round(v * 2.0f) / 2.0f));
+    }
+
+    private static LinkedHashSet<String> readBlacklistTokens(ContentResolver cr) {
+        String raw = Settings.Secure.getString(cr, "icon_blacklist");
+        LinkedHashSet<String> tokens = new LinkedHashSet<>();
+        if (raw != null && !raw.isEmpty()) {
+            for (String part : raw.split(",")) {
+                String trimmed = part.trim();
+                if (!trimmed.isEmpty()) tokens.add(trimmed);
+            }
+        }
+        return tokens;
+    }
+
+    private static boolean writeBlacklistTokens(ContentResolver cr, LinkedHashSet<String> tokens) {
+        try {
+            return Settings.Secure.putString(
+                    cr, "icon_blacklist", String.join(",", new ArrayList<>(tokens)));
+        } catch (SecurityException e) {
+            return false;
+        }
+    }
+
+    public static boolean isShowDateEnabled(Context context) {
+        ContentResolver cr = context.getContentResolver();
+        if (readBlacklistTokens(cr).contains(TOKEN_SHOW_DATE)) return true;
+        try {
+            return context.getResources().getConfiguration().smallestScreenWidthDp >= 600
+                    && Settings.System.getInt(cr, "status_bar_show_date", 0) == 1;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    public static boolean setShowDateEnabled(Context context, boolean enabled) {
+        return updateToken(context.getContentResolver(), TOKEN_SHOW_DATE, enabled);
+    }
+
+    public static boolean isShowAmPmEnabled(Context context) {
+        return readBlacklistTokens(context.getContentResolver()).contains(TOKEN_SHOW_AMPM);
+    }
+
+    public static boolean setShowAmPmEnabled(Context context, boolean enabled) {
+        return updateToken(context.getContentResolver(), TOKEN_SHOW_AMPM, enabled);
+    }
+
+    private static boolean updateToken(ContentResolver cr, String token, boolean present) {
+        LinkedHashSet<String> tokens = readBlacklistTokens(cr);
+        if (present) tokens.add(token);
+        else tokens.remove(token);
+        return writeBlacklistTokens(cr, tokens);
+    }
+
+    public static int getQuickStarDateFormat(Context context) {
+        try {
+            int fmt =
+                    Settings.Global.getInt(
+                            context.getContentResolver(), "quickstar_indicator_clock_date_format", 0);
+            return (fmt >= 0 && fmt <= 5) ? fmt : 0;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    public static boolean setQuickStarDateFormat(Context context, int formatIndex) {
+        try {
+            return Settings.Global.putInt(
+                    context.getContentResolver(),
+                    "quickstar_indicator_clock_date_format",
+                    Math.max(0, Math.min(5, formatIndex)));
+        } catch (SecurityException e) {
+            return false;
+        }
+    }
+
+    public static void applyClockVisibilityTokens(Context context, boolean hideStockClock) {
+        ContentResolver cr = context.getContentResolver();
+        LinkedHashSet<String> tokens = readBlacklistTokens(cr);
+        snapshotOriginalClockStateIfNeeded(context, tokens);
+        if (hideStockClock) {
+            // Combining middle_clock_position + clock collapses left_clock_container to GONE so
+            // OngoingActivityChip aligns flush with Samsung's left status bar clock origin.
+            tokens.remove(TOKEN_LEFT_POS);
+            tokens.remove(TOKEN_RIGHT_POS);
+            tokens.add(TOKEN_MIDDLE_POS);
+            tokens.add(TOKEN_CLOCK);
+        } else {
+            // During active calls, re-enable Samsung's left stock clock so it stays left of ongoing_call_chip.
+            tokens.remove(TOKEN_MIDDLE_POS);
+            tokens.remove(TOKEN_RIGHT_POS);
+            tokens.remove(TOKEN_CLOCK);
+            String origPos =
+                    ClockChipManager.getPrefs(context).getString(KEY_ORIG_CLOCK_POS, "none");
+            if (TOKEN_LEFT_POS.equals(origPos)) tokens.add(TOKEN_LEFT_POS);
+            else tokens.remove(TOKEN_LEFT_POS);
+        }
+        writeBlacklistTokens(cr, tokens);
+    }
+
+    private static void snapshotOriginalClockStateIfNeeded(
+            Context context, LinkedHashSet<String> tokens) {
+        SharedPreferences prefs = ClockChipManager.getPrefs(context);
+        if (prefs.getBoolean(KEY_ORIG_SNAPSHOT_TAKEN, false)) return;
+        String origPos = "none";
+        if (tokens.contains(TOKEN_LEFT_POS)) origPos = TOKEN_LEFT_POS;
+        else if (tokens.contains(TOKEN_RIGHT_POS)) origPos = TOKEN_RIGHT_POS;
+        else if (tokens.contains(TOKEN_MIDDLE_POS) && !tokens.contains(TOKEN_CLOCK)) {
+            origPos = TOKEN_MIDDLE_POS;
+        }
+        boolean origHidden = tokens.contains(TOKEN_CLOCK) && !tokens.contains(TOKEN_MIDDLE_POS);
+        prefs.edit()
+                .putBoolean(KEY_ORIG_SNAPSHOT_TAKEN, true)
+                .putBoolean(KEY_ORIG_CLOCK_HIDDEN, origHidden)
+                .putString(KEY_ORIG_CLOCK_POS, origPos)
+                .apply();
+    }
+
+    public static void restoreOriginalClockState(Context context) {
+        ContentResolver cr = context.getContentResolver();
+        SharedPreferences prefs = ClockChipManager.getPrefs(context);
+        LinkedHashSet<String> tokens = readBlacklistTokens(cr);
+        boolean origHidden = prefs.getBoolean(KEY_ORIG_CLOCK_HIDDEN, false);
+        String origPos = prefs.getString(KEY_ORIG_CLOCK_POS, "none");
+
+        tokens.remove(TOKEN_LEFT_POS);
+        tokens.remove(TOKEN_MIDDLE_POS);
+        tokens.remove(TOKEN_RIGHT_POS);
+        if (origHidden) tokens.add(TOKEN_CLOCK);
+        else tokens.remove(TOKEN_CLOCK);
+
+        if (TOKEN_LEFT_POS.equals(origPos)
+                || TOKEN_MIDDLE_POS.equals(origPos)
+                || TOKEN_RIGHT_POS.equals(origPos)) {
+            tokens.add(origPos);
+        }
+        writeBlacklistTokens(cr, tokens);
+        prefs.edit()
+                .remove(KEY_ORIG_SNAPSHOT_TAKEN)
+                .remove(KEY_ORIG_CLOCK_HIDDEN)
+                .remove(KEY_ORIG_CLOCK_POS)
+                .apply();
+    }
+
+    public static String buildTimePattern(
+            Locale locale, boolean is24Hour, boolean showAmPm, boolean withSeconds) {
+        String raw;
+        if (is24Hour && "ko".equals(locale.getLanguage())) {
+            raw = withSeconds ? "a H:mm:ss" : "a H:mm";
+        } else {
+            String skeleton = (is24Hour ? "H" : "h") + (withSeconds ? "ms" : "m");
+            raw = DateTimePatternGenerator.getInstance(locale).getBestPattern(skeleton);
+        }
+        raw = sanitizeTimePatternForTextClock(raw, is24Hour);
+        return (!is24Hour && showAmPm) ? raw.replace('\u202f', ' ').trim() : stripUnquotedAmPm(raw);
+    }
+
+    private static String sanitizeTimePatternForTextClock(String pattern, boolean is24Hour) {
+        StringBuilder sb = new StringBuilder(pattern.length());
+        boolean inQuote = false;
+        for (int i = 0; i < pattern.length(); i++) {
+            char c = pattern.charAt(i);
+            if (c == '\'') {
+                inQuote = !inQuote;
+                sb.append(c);
+            } else if (!inQuote && c == 'K') {
+                sb.append('h');
+            } else if (!inQuote && c == 'k') {
+                sb.append('H');
+            } else if (!inQuote && is24Hour && c == 'H') {
+                boolean singleH =
+                        (i == 0 || pattern.charAt(i - 1) != 'H')
+                                && (i + 1 >= pattern.length() || pattern.charAt(i + 1) != 'H');
+                sb.append(singleH ? "HH" : "H");
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String stripUnquotedAmPm(String pattern) {
+        StringBuilder sb = new StringBuilder(pattern.length());
+        boolean inQuote = false;
+        for (int i = 0; i < pattern.length(); i++) {
+            char c = pattern.charAt(i);
+            if (c == '\'') {
+                inQuote = !inQuote;
+                sb.append(c);
+            } else if (!inQuote && c == 'a') {
+                while (sb.length() > 0 && isSpaceChar(sb.charAt(sb.length() - 1))) {
+                    sb.deleteCharAt(sb.length() - 1);
+                }
+                while (i + 1 < pattern.length() && isSpaceChar(pattern.charAt(i + 1))) {
+                    i++;
+                }
+            } else if (inQuote || c != '\u202f') {
+                sb.append(c);
+            }
+        }
+        return sb.toString().trim();
+    }
+
+    private static boolean isSpaceChar(char c) {
+        return Character.isWhitespace(c) || c == '\u202f' || c == '\u00a0';
+    }
+
+    public static String buildQuickStarDatePattern(Locale locale, int quickStarDateFormat) {
+        switch (quickStarDateFormat) {
+            case 1: {
+                SimpleDateFormat sdf =
+                        (SimpleDateFormat)
+                                SimpleDateFormat.getDateInstance(java.text.DateFormat.SHORT, locale);
+                return sdf.toPattern().replaceAll("\\W?[Yy]+\\W?", "").trim();
+            }
+            case 2:
+                return DateFormat.getBestDateTimePattern(locale, "MMMd").trim();
+            case 3:
+                return DateFormat.getBestDateTimePattern(locale, "EEEd").trim();
+            case 4:
+                return DateFormat.getBestDateTimePattern(
+                                locale, "ja".equals(locale.getLanguage()) ? "EEEE" : "EEE")
+                        .trim();
+            case 5:
+                return ("ko".equals(locale.getLanguage()) || Locale.KOREA.equals(locale))
+                        ? "M/d (E)"
+                        : DateFormat.getBestDateTimePattern(locale, "EEE, M d").trim();
+            case 0:
+            default:
+                return DateFormat.getBestDateTimePattern(locale, "EEE, MMM d").trim();
+        }
+    }
+
+    public static String formatDatePreview(Locale locale, int quickStarDateFormat, Date date) {
+        return DateFormat.format(buildQuickStarDatePattern(locale, quickStarDateFormat), date)
+                .toString();
+    }
+
+    private static String combineTimeAndDatePattern(
+            String timePattern, String datePattern, String sep, boolean isRtl) {
+        if (datePattern.isEmpty()) return timePattern;
+        return isRtl ? (datePattern + sep + timePattern) : (timePattern + sep + datePattern);
+    }
+
+    public static ClockSpec buildClockSpec(Context context) {
+        Locale locale = activeLocale(context);
+        boolean isRtl =
+                context.getResources().getConfiguration().getLayoutDirection()
+                        == View.LAYOUT_DIRECTION_RTL;
+        boolean is24h = is24Hour(context);
+        boolean showAmPm = isShowAmPmEnabled(context);
+        boolean showDate = isShowDateEnabled(context);
+        int dateFmt = getQuickStarDateFormat(context);
+        int textColor = resolveTextColor(context);
+        Date now = new Date();
+
+        String cardDatePattern = DateFormat.getBestDateTimePattern(locale, "EEEEMMMMd").trim();
+        String peekTitle = DateFormat.format(cardDatePattern, now).toString();
+        String cardTime24 = buildTimePattern(locale, true, false, true);
+        String cardTime12 = buildTimePattern(locale, false, true, true);
+        String time12 = buildTimePattern(locale, false, showAmPm, true);
+        String stockTime24 = buildTimePattern(locale, true, false, false);
+        String stockTime12 = buildTimePattern(locale, false, showAmPm, false);
+        String datePattern = showDate ? buildQuickStarDatePattern(locale, dateFmt) : "";
+
+        float rawStartDp = BASE_SEAMLESS_START_DP + getLeftGapDp(context);
+        float rawEndDp = BASE_SEAMLESS_END_DP + getRightGapDp(context);
+        float startMarginDp = Math.min(0f, rawStartDp);
+        float padStartDp = Math.max(0f, rawStartDp);
+        float endMarginDp = Math.min(0f, rawEndDp);
+        float padEndDp = Math.max(0f, rawEndDp);
+
+        String sep = "  ";
+        String fmt24 = combineTimeAndDatePattern(cardTime24, datePattern, sep, isRtl);
+        String fmt12 = combineTimeAndDatePattern(time12, datePattern, sep, isRtl);
+        String sampleText = DateFormat.format(is24h ? fmt24 : fmt12, now).toString();
+
+        float density = context.getResources().getDisplayMetrics().density;
+        float textSizeDp = 15.0f;
+        if (showDate) {
+            float extraDp =
+                    CUSTOM_CHIP_SIDE_PAD_TOTAL_DP
+                            + padStartDp
+                            + padEndDp
+                            + startMarginDp
+                            + endMarginDp;
+            float maxTextWidthDp = Math.max(64.0f, MAX_USABLE_CHIP_DP - extraDp);
+            float measuredDp = (measureTextPx(context, sampleText, textSizeDp) / density) + 2.0f;
+            if (measuredDp > maxTextWidthDp) {
+                sep = " ";
+                fmt24 = combineTimeAndDatePattern(cardTime24, datePattern, sep, isRtl);
+                fmt12 = combineTimeAndDatePattern(time12, datePattern, sep, isRtl);
+                sampleText = DateFormat.format(is24h ? fmt24 : fmt12, now).toString();
+                measuredDp = (measureTextPx(context, sampleText, textSizeDp) / density) + 2.0f;
+                if (measuredDp > maxTextWidthDp && measuredDp > 0f) {
+                    float scaled = textSizeDp * (maxTextWidthDp / measuredDp);
+                    textSizeDp = Math.max(11.0f, (float) (Math.floor(scaled * 10f) / 10f));
+                }
+            }
+        }
+
+        return new ClockSpec(
+                fmt24,
+                fmt12,
+                combineTimeAndDatePattern(stockTime24, datePattern, sep, isRtl),
+                combineTimeAndDatePattern(stockTime12, datePattern, sep, isRtl),
+                cardTime24,
+                cardTime12,
+                cardDatePattern,
+                peekTitle,
+                textSizeDp,
+                (int) Math.ceil(measureTextPx(context, sampleText, textSizeDp)),
+                textColor,
+                padStartDp,
+                padEndDp,
+                startMarginDp,
+                endMarginDp);
+    }
+
+    private static float measureTextPx(Context context, String text, float textSizeDp) {
+        DisplayMetrics dm = context.getResources().getDisplayMetrics();
+        TextPaint paint = new TextPaint(TextPaint.ANTI_ALIAS_FLAG);
+        paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, textSizeDp, dm));
+        paint.setTypeface(Typeface.create(Typeface.create("sec", Typeface.NORMAL), 600, false));
+        paint.setFontFeatureSettings("tnum");
+        return paint.measureText(text);
+    }
+
+    public static Locale activeLocale(Context context) {
+        Locale loc = context.getResources().getConfiguration().getLocales().get(0);
+        return loc != null ? loc : Locale.getDefault();
+    }
+
+    public static String computeStateSignature(Context context) {
+        Calendar cal = Calendar.getInstance();
+        int h12 = cal.get(Calendar.HOUR);
+        if (h12 == 0) h12 = 12;
+        boolean is24h = is24Hour(context);
+        return (ClockChipManager.isEnabled(context) ? 1 : 0)
+                + "|"
+                + activeLocale(context).toLanguageTag()
+                + "|"
+                + context.getResources().getConfiguration().getLayoutDirection()
+                + "|"
+                + (is24h ? 1 : 0)
+                + "|"
+                + (isShowDateEnabled(context) ? 1 : 0)
+                + "|"
+                + getQuickStarDateFormat(context)
+                + "|"
+                + (isShowAmPmEnabled(context) ? 1 : 0)
+                + "|"
+                + Integer.toHexString(resolveTextColor(context))
+                + "|"
+                + getLeftGapDp(context)
+                + "|"
+                + getRightGapDp(context)
+                + "|"
+                + cal.get(Calendar.YEAR)
+                + "-"
+                + cal.get(Calendar.DAY_OF_YEAR)
+                + "|"
+                + ((!is24h && h12 >= 10) ? 1 : 0)
+                + "|"
+                + (isAnyCallActive(context) ? 1 : 0);
+    }
+
+    public static long computeMillisUntilNext12HourWidthChange() {
+        Calendar now = Calendar.getInstance();
+        long nowMs = now.getTimeInMillis();
+        long bestDelta = Long.MAX_VALUE;
+        for (int dayOffset = 0; dayOffset <= 1; dayOffset++) {
+            for (int h : new int[] {1, 10, 13, 22}) {
+                Calendar target = (Calendar) now.clone();
+                target.add(Calendar.DAY_OF_YEAR, dayOffset);
+                target.set(Calendar.HOUR_OF_DAY, h);
+                target.set(Calendar.MINUTE, 0);
+                target.set(Calendar.SECOND, 0);
+                target.set(Calendar.MILLISECOND, 250);
+                long delta = target.getTimeInMillis() - nowMs;
+                if (delta > 1000L && delta < bestDelta) bestDelta = delta;
+            }
+        }
+        return bestDelta == Long.MAX_VALUE ? 3600_000L : bestDelta;
+    }
+}
