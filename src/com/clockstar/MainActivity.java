@@ -610,39 +610,33 @@ public final class MainActivity extends Activity {
         boolean atCap = eff >= maxFit - 0.05f && maxFit < SamsungClockPrefs.MAX_TEXT_SIZE_DP - 0.05f;
         boolean modified = Math.abs(stored - SamsungClockPrefs.DEFAULT_TEXT_SIZE_DP) >= 0.01f;
         String value = formatDpNum(eff) + " dp" + (atCap ? " (max)" : "");
-        boolean canShrink = eff > SamsungClockPrefs.MIN_TEXT_SIZE_DP + 0.05f;
-        boolean canGrow = eff < maxFit - 0.05f && stored < SamsungClockPrefs.MAX_TEXT_SIZE_DP - 0.01f;
-        Runnable onReset = modified
-                ? () -> applyChange(() -> SamsungClockPrefs.setDp(
-                        this, SamsungClockPrefs.KEY_TEXT_SIZE_DP,
-                        SamsungClockPrefs.DEFAULT_TEXT_SIZE_DP, SamsungClockPrefs.DEFAULT_TEXT_SIZE_DP,
-                        SamsungClockPrefs.MIN_TEXT_SIZE_DP, SamsungClockPrefs.MAX_TEXT_SIZE_DP))
-                : null;
-        Runnable onMinus = () -> {
-            float next = Math.max(
-                    SamsungClockPrefs.MIN_TEXT_SIZE_DP,
-                    (float) (Math.floor((eff - 0.05f) * 2.0f) / 2.0f));
-            applyChange(() -> SamsungClockPrefs.setDp(
-                    this, SamsungClockPrefs.KEY_TEXT_SIZE_DP, next,
-                    SamsungClockPrefs.DEFAULT_TEXT_SIZE_DP,
-                    SamsungClockPrefs.MIN_TEXT_SIZE_DP, SamsungClockPrefs.MAX_TEXT_SIZE_DP));
-        };
-        Runnable onPlus = () -> applyChange(() -> SamsungClockPrefs.setDp(
-                this, SamsungClockPrefs.KEY_TEXT_SIZE_DP, stored + 0.5f,
+        return buildStepperRow(
+                "Text size", value, modified,
+                modified ? () -> setTextSize(SamsungClockPrefs.DEFAULT_TEXT_SIZE_DP) : null,
+                eff > SamsungClockPrefs.MIN_TEXT_SIZE_DP + 0.05f,
+                () -> setTextSize((float) (Math.floor((eff - 0.05f) * 2.0f) / 2.0f)),
+                eff < maxFit - 0.05f,
+                () -> setTextSize(eff + 0.5f));
+    }
+
+    private void setTextSize(float valueDp) {
+        applyChange(() -> SamsungClockPrefs.setDp(
+                this, SamsungClockPrefs.KEY_TEXT_SIZE_DP, valueDp,
                 SamsungClockPrefs.DEFAULT_TEXT_SIZE_DP,
                 SamsungClockPrefs.MIN_TEXT_SIZE_DP, SamsungClockPrefs.MAX_TEXT_SIZE_DP));
-        return buildStepperRow("Text size", value, modified, onReset, canShrink, onMinus, canGrow, onPlus);
     }
 
     private View makeGapStepperRow(String title, float cur, float min, String prefKey) {
         boolean modified = Math.abs(cur) >= 0.01f;
-        Runnable onReset = modified
-                ? () -> applyChange(() -> SamsungClockPrefs.setDp(this, prefKey, 0f, 0f, min, SamsungClockPrefs.MAX_GAP_DP))
-                : null;
         return buildStepperRow(
-                title, formatSignedGapDp(cur), modified, onReset,
-                cur > min + 0.01f, () -> applyChange(() -> SamsungClockPrefs.setDp(this, prefKey, cur - 0.5f, 0f, min, SamsungClockPrefs.MAX_GAP_DP)),
-                cur < SamsungClockPrefs.MAX_GAP_DP - 0.01f, () -> applyChange(() -> SamsungClockPrefs.setDp(this, prefKey, cur + 0.5f, 0f, min, SamsungClockPrefs.MAX_GAP_DP)));
+                title, formatSignedGapDp(cur), modified,
+                modified ? () -> setGap(prefKey, 0f, min) : null,
+                cur > min + 0.01f, () -> setGap(prefKey, cur - 0.5f, min),
+                cur < SamsungClockPrefs.MAX_GAP_DP - 0.01f, () -> setGap(prefKey, cur + 0.5f, min));
+    }
+
+    private void setGap(String prefKey, float valueDp, float min) {
+        applyChange(() -> SamsungClockPrefs.setDp(this, prefKey, valueDp, 0f, min, SamsungClockPrefs.MAX_GAP_DP));
     }
 
     private View buildStepperRow(

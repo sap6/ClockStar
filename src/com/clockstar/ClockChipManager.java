@@ -24,9 +24,9 @@ import android.widget.RemoteViews;
 import java.util.LinkedHashSet;
 
 public final class ClockChipManager {
-    public static final String PREFS_NAME = "clockstar_prefs";
+    private static final String PREFS_NAME = "clockstar_prefs";
     public static final String KEY_MODE = "clock_mode";
-    public static final String KEY_ORIG_HIDE_OA = "orig_hide_oa";
+    private static final String KEY_ORIG_HIDE_OA = "orig_hide_oa";
     public static final String ACTION_CHIP_DISMISSED = "com.clockstar.CHIP_DISMISSED";
 
     public static final String CHANNEL_ID = "clockstar_chip";
@@ -83,11 +83,10 @@ public final class ClockChipManager {
             Context c, SharedPreferences p, LinkedHashSet<String> tokens, String sig, boolean inCall) {
         return sig.equals(p.getString(SamsungClockPrefs.KEY_LAST_SIGNATURE, ""))
                 && SamsungClockPrefs.isSecureStateHealthy(c, inCall, tokens)
-                && (inCall || isChipNotificationActive(c));
+                && (inCall || isChipNotificationActive(c.getSystemService(NotificationManager.class)));
     }
 
-    private static boolean isChipNotificationActive(Context c) {
-        NotificationManager nm = c.getSystemService(NotificationManager.class);
+    private static boolean isChipNotificationActive(NotificationManager nm) {
         if (nm == null) return false;
         try {
             StatusBarNotification[] sbns = nm.getActiveNotifications();
@@ -112,7 +111,10 @@ public final class ClockChipManager {
     }
 
     public static void ensureChannelExists(Context c) {
-        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        ensureChannelExists(c.getSystemService(NotificationManager.class));
+    }
+
+    private static void ensureChannelExists(NotificationManager nm) {
         if (nm != null && nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(buildSecretChannel());
         }
@@ -120,22 +122,8 @@ public final class ClockChipManager {
 
     public static void setEnabledAndApply(Context c, boolean enabled) {
         Context appCtx = appContext(c);
-        if (Looper.myLooper() != Looper.getMainLooper()) {
-            mainHandler().post(() -> setEnabledAndApply(appCtx, enabled));
-            return;
-        }
-        cancelPendingFollowUp();
         getPrefs(appCtx).edit().putInt(KEY_MODE, enabled ? 1 : 0).apply();
-        cancelChipNotifications(appCtx.getSystemService(NotificationManager.class));
-        if (!enabled) {
-            applyOnMain(appCtx, null);
-        } else {
-            sPendingFollowUp = () -> {
-                sPendingFollowUp = null;
-                applyOnMain(appCtx, null);
-            };
-            mainHandler().postDelayed(sPendingFollowUp, 120L);
-        }
+        apply(appCtx);
     }
 
     private static void cancelPendingFollowUp() {
@@ -149,10 +137,7 @@ public final class ClockChipManager {
     }
 
     private static void cancelChipNotifications(NotificationManager nm) {
-        if (nm != null) {
-            nm.cancel(NOTIF_ID);
-            nm.cancel(NOTIF_TAG, NOTIF_ID);
-        }
+        if (nm != null) nm.cancel(NOTIF_TAG, NOTIF_ID);
     }
 
     public static void apply(Context c) {
@@ -189,7 +174,7 @@ public final class ClockChipManager {
 
         int callState = SamsungClockPrefs.readCallState(appCtx);
         boolean inCall = callState != SamsungClockPrefs.CALL_NONE;
-        boolean wasChipActive = !inCall && isChipNotificationActive(appCtx);
+        boolean wasChipActive = !inCall && isChipNotificationActive(nm);
         boolean secureChanged = applySecureSettings(appCtx, prefs, tokens, true, inCall, false);
         SamsungClockPrefs.ClockState state = SamsungClockPrefs.readState(appCtx, prefs, tokens, inCall);
         String sig = SamsungClockPrefs.computeStateSignature(state);
@@ -197,7 +182,6 @@ public final class ClockChipManager {
             prefs.edit().putString(SamsungClockPrefs.KEY_LAST_SIGNATURE, sig).apply();
         }
 
-        ensureChannelExists(appCtx);
         SettingsSyncJobService.scheduleAll(appCtx, state.fixedWidthHours());
 
         if (inCall) {
@@ -212,6 +196,7 @@ public final class ClockChipManager {
             return;
         }
 
+        ensureChannelExists(nm);
         SettingsSyncJobService.resetCallSettleRetries(appCtx);
         SettingsSyncJobService.cancelCallSettleCheck(appCtx);
 

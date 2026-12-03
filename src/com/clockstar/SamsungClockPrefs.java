@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.content.res.Resources;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.media.AudioManager;
@@ -44,7 +45,7 @@ public final class SamsungClockPrefs {
     public static final String KEY_END_OFFSET_DP = "end_offset_dp";
     public static final String KEY_LAST_SIGNATURE = "last_applied_sig";
     public static final String KEY_CALL_SETTLE_RETRIES = "call_settle_retries";
-    public static final String LAUNCHER_ALIAS_CLASS = "com.clockstar.LauncherAlias";
+    private static final String LAUNCHER_ALIAS_CLASS = "com.clockstar.LauncherAlias";
 
     public static final int CALL_NONE = 0, CALL_AUDIO_ONLY = 1, CALL_ACTIVE = 2;
     public static final int AMPM_HIDDEN = 0, AMPM_NORMAL = 1, AMPM_SMALL = 2;
@@ -253,7 +254,8 @@ public final class SamsungClockPrefs {
 
     static ClockState readState(
             Context c, SharedPreferences p, LinkedHashSet<String> tokens, boolean inCall) {
-        Configuration cfg = c.getResources().getConfiguration();
+        Resources res = c.getResources();
+        Configuration cfg = res.getConfiguration();
         Locale loc = cfg.getLocales().get(0);
         if (loc == null) loc = Locale.getDefault();
         boolean darkTheme = isSystemDarkTheme(c);
@@ -281,7 +283,7 @@ public final class SamsungClockPrefs {
                 enabled, showSec, smallSec, is24h, pad12h, showDate, dateFmt, datePos, amPmStyle,
                 fontStyle, colorMode, pillStyle, tapAction, textSizeDp, leftGapDp, rightGapDp,
                 darkTheme, inCall, textColor, chipBgColor, loc, cfg.getLayoutDirection(),
-                c.getResources().getDisplayMetrics().densityDpi);
+                res.getDisplayMetrics().densityDpi);
     }
 
     public static boolean setAmPmStyle(Context c, int style) {
@@ -715,8 +717,7 @@ public final class SamsungClockPrefs {
         CharSequence styled24 = applyTimeSubSpans(time24, smallSec, false);
         CharSequence styled12 = applyTimeSubSpans(time12, smallSec, s.amPmStyle() == AMPM_SMALL);
         DisplayMetrics dm = c.getResources().getDisplayMetrics();
-        float horizontalOverheadDp = 10f + padStartDp + padEndDp + startMarginDp + endMarginDp;
-        float maxWidthPx = Math.max(48f, CHIP_MAX_WIDTH_DP - horizontalOverheadDp) * dm.density;
+        float maxWidthPx = Math.max(48f, CHIP_MAX_WIDTH_DP - (10f + rawStartDp + rawEndDp)) * dm.density;
         int maxHeightPx = Math.round(CHIP_HEIGHT_DP * dm.density);
         int line2MarginPx = -Math.round(2.0f * dm.density);
 
@@ -911,9 +912,9 @@ public final class SamsungClockPrefs {
                 target.set(Calendar.SECOND, 0);
                 target.set(Calendar.MILLISECOND, 250);
                 long delta = target.getTimeInMillis() - nowMs;
-                if (delta > 1000L && delta < bestDelta) bestDelta = delta;
+                if (delta > 0L && delta < bestDelta) bestDelta = delta;
             }
         }
-        return bestDelta == Long.MAX_VALUE ? 3600_000L : bestDelta;
+        return bestDelta == Long.MAX_VALUE ? 3600_000L : Math.max(500L, bestDelta);
     }
 }

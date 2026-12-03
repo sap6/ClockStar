@@ -11,7 +11,7 @@ import rikka.shizuku.ShizukuBinderWrapper;
 import rikka.shizuku.SystemServiceHelper;
 
 public final class SetupCli {
-    public static final String TARGET_PKG = "com.clockstar";
+    private static final String TARGET_PKG = "com.clockstar";
     public static final int SHIZUKU_REQ_CODE = 7702;
     public static final String ADB_SETUP_CMD =
             "adb shell 'CLASSPATH=$(pm path com.clockstar | cut -d: -f2) app_process / com.clockstar.SetupCli'";

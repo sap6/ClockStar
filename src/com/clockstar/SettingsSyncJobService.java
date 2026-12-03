@@ -9,14 +9,13 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.provider.Settings;
-import android.text.format.DateFormat;
 
 public final class SettingsSyncJobService extends JobService {
-    public static final int JOB_CONTENT_SYNC = 7710;
-    public static final int JOB_PERIODIC_RENEW = 7711;
-    public static final int JOB_BOOT_REVERIFY = 7712;
-    public static final int JOB_12H_WIDTH_TICK = 7713;
-    public static final int JOB_CALL_SETTLE = 7714;
+    private static final int JOB_CONTENT_SYNC = 7710;
+    private static final int JOB_PERIODIC_RENEW = 7711;
+    private static final int JOB_BOOT_REVERIFY = 7712;
+    private static final int JOB_12H_WIDTH_TICK = 7713;
+    private static final int JOB_CALL_SETTLE = 7714;
 
     private static final int MAX_CALL_SETTLE_RETRIES = 6;
     private static final long PERIODIC_INTERVAL_MS = 24L * 60L * 60L * 1000L;
@@ -49,12 +48,7 @@ public final class SettingsSyncJobService extends JobService {
             int callState = SamsungClockPrefs.readCallState(app);
             if (ClockChipManager.isStateSynced(app, callState != SamsungClockPrefs.CALL_NONE)) {
                 JobScheduler js = app.getSystemService(JobScheduler.class);
-                if (js != null) {
-                    boolean fixedWidth = DateFormat.is24HourFormat(app)
-                            || ClockChipManager.getPrefs(app).getBoolean(SamsungClockPrefs.KEY_LEADING_ZERO_12H, false);
-                    scheduleContentSync(app, js);
-                    scheduleClockBoundary(app, js, fixedWidth);
-                }
+                if (js != null) scheduleContentSync(app, js);
                 if (callState == SamsungClockPrefs.CALL_AUDIO_ONLY) {
                     scheduleCallSettleIfUnderLimit(app, 650L);
                 }
