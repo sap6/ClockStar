@@ -5,8 +5,8 @@
     android:clipChildren="false"
     android:clipToPadding="false">
 
-    <TextClock
-        android:id="@+id/status_bar_seconds_clock"
+    <LinearLayout
+        android:id="@+id/status_bar_clock_container"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:minHeight="20dp"
@@ -14,15 +14,42 @@
         android:layout_marginStart="-5dp"
         android:layout_marginEnd="-5dp"
         android:gravity="center_vertical|start"
-        android:singleLine="true"
-        android:ellipsize="none"
-        android:includeFontPadding="false"
-        android:translationY="0.4dp"
-        android:format24Hour="HH:mm:ss"
-        android:format12Hour="h:mm:ss"
-        android:textSize="15dp"
-        android:fontFamily="sec"
-        android:textFontWeight="600"
-        android:fontFeatureSettings="tnum"
-        android:textColor="#EDFFFFFF" />
+        android:orientation="vertical"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+        <TextClock
+            android:id="@+id/status_bar_seconds_clock"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical|start"
+            android:singleLine="true"
+            android:ellipsize="none"
+            android:includeFontPadding="false"
+            android:format24Hour="HH:mm:ss"
+            android:format12Hour="h:mm:ss"
+            android:textSize="15dp"
+            android:fontFamily="sec"
+            android:textFontWeight="600"
+            android:fontFeatureSettings="tnum"
+            android:textColor="#EDFFFFFF" />
+
+        <TextClock
+            android:id="@+id/status_bar_clock_line2"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="-1.5dp"
+            android:visibility="gone"
+            android:gravity="center_vertical|start"
+            android:singleLine="true"
+            android:ellipsize="none"
+            android:includeFontPadding="false"
+            android:format24Hour=""
+            android:format12Hour=""
+            android:textSize="8.5dp"
+            android:fontFamily="sec"
+            android:textFontWeight="600"
+            android:fontFeatureSettings="tnum"
+            android:textColor="#EDFFFFFF" />
+    </LinearLayout>
 </FrameLayout>

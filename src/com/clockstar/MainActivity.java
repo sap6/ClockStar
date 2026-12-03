@@ -51,14 +51,14 @@ public final class MainActivity extends Activity {
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
 
-    private static final String[] DATE_POS_LABELS = {"Right of time", "Left of time"};
+    private static final String[] DATE_POS_LABELS = {"Right of time", "Left of time", "Below time", "Above time"};
     private static final String[] AMPM_LABELS = {"Hidden", "Normal", "Small"};
     private static final String[] FONT_LABELS = {"Default", "Regular", "Bold", "Monospace", "Serif"};
     private static final String[] COLOR_LABELS = {
         "Auto", "Dynamic accent", "White", "Blue", "Mint", "Amber", "Coral"
     };
     private static final String[] PILL_LABELS = {"None", "Subtle", "Dynamic accent", "Blue", "Dark"};
-    private static final String[] TAP_LABELS = {"Clock", "Calendar", "ClockStar settings", "None"};
+    private static final String[] TAP_LABELS = {"Clock", "Calendar", "ClockStar settings"};
 
     private static final Uri[] OBSERVED_URIS = {
         Settings.Secure.getUriFor("icon_blacklist"),
@@ -366,30 +366,52 @@ public final class MainActivity extends Activity {
                 darkSurface ? 0xFF131418 : 0xFFE9ECF2, 19f, darkSurface ? 0x1AFFFFFF : 0x14000000));
 
         int stockColor = darkSurface ? SamsungClockPrefs.STATUS_BAR_LIGHT_TEXT : SamsungClockPrefs.STATUS_BAR_DARK_TEXT;
+        int fgColor = chipActive ? spec.textColor() : stockColor;
+        boolean stacked = chipActive && spec.stacked();
 
+        LinearLayout clockBox = new LinearLayout(this);
+        clockBox.setOrientation(LinearLayout.VERTICAL);
+        clockBox.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        clockBox.addView(makePreviewClock(
+                chipActive ? spec.format24() : spec.stockFormat24(),
+                chipActive ? spec.format12() : spec.stockFormat12(),
+                chipActive ? spec.textSizeDp() : SamsungClockPrefs.DEFAULT_TEXT_SIZE_DP,
+                fgColor, chipActive && s.showSec()));
+        if (stacked) {
+            TextClock line2 = makePreviewClock(
+                    spec.line2Format24(), spec.line2Format12(), spec.line2TextSizeDp(), fgColor, s.showSec());
+            LinearLayout.LayoutParams l2Lp = lp(WRAP, WRAP);
+            l2Lp.topMargin = dp(-1.5f);
+            clockBox.addView(line2, l2Lp);
+        }
+
+        LinearLayout.LayoutParams clockLp = lp(WRAP, WRAP);
+        if (chipActive && spec.chipBgColor() != 0) {
+            clockBox.setBackground(makeStrokeDrawable(spec.chipBgColor(), 99f, 0));
+            clockBox.setPaddingRelative(dp(Math.max(2f, 5f + s.leftGapDp())), dp(2), dp(Math.max(2f, 5f + s.rightGapDp())), dp(2));
+        } else if (chipActive) {
+            clockLp.setMarginStart(dp(s.leftGapDp()));
+        }
+        strip.addView(clockBox, clockLp);
+        strip.addView(new View(this), new LinearLayout.LayoutParams(0, dp(1), 1f));
+        strip.addView(new StatusBarIconsView(this, darkSurface, batteryPct), lp(dp(64), dp(17)));
+        return strip;
+    }
+
+    private TextClock makePreviewClock(
+            CharSequence fmt24, CharSequence fmt12, float sizeDp, int color, boolean tickSeconds) {
         TextClock clock = new TextClock(this);
-        clock.setFormat24Hour(chipActive ? spec.format24() : spec.stockFormat24());
-        clock.setFormat12Hour(chipActive ? spec.format12() : spec.stockFormat12());
-        clock.setTextSize(TypedValue.COMPLEX_UNIT_DIP, chipActive ? spec.textSizeDp() : SamsungClockPrefs.DEFAULT_TEXT_SIZE_DP);
-        clock.setTextColor(chipActive ? spec.textColor() : stockColor);
+        clock.setFormat24Hour(fmt24);
+        clock.setFormat12Hour(fmt12);
+        clock.setTextSize(TypedValue.COMPLEX_UNIT_DIP, sizeDp);
+        clock.setTextColor(color);
         clock.setTypeface(SamsungClockPrefs.secFont(600));
         clock.setFontFeatureSettings("tnum");
         clock.setIncludeFontPadding(false);
         clock.setSingleLine(true);
         clock.setEllipsize(null);
-        clock.setRequestedFrameRate(chipActive && s.showSec() ? 1.0f : View.REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE);
-
-        LinearLayout.LayoutParams clockLp = lp(WRAP, WRAP);
-        if (chipActive && spec.chipBgColor() != 0) {
-            clock.setBackground(makeStrokeDrawable(spec.chipBgColor(), 99f, 0));
-            clock.setPaddingRelative(dp(Math.max(2f, 5f + s.leftGapDp())), dp(2), dp(Math.max(2f, 5f + s.rightGapDp())), dp(2));
-        } else if (chipActive) {
-            clockLp.setMarginStart(dp(s.leftGapDp()));
-        }
-        strip.addView(clock, clockLp);
-        strip.addView(new View(this), new LinearLayout.LayoutParams(0, dp(1), 1f));
-        strip.addView(new StatusBarIconsView(this, darkSurface, batteryPct), lp(dp(64), dp(17)));
-        return strip;
+        clock.setRequestedFrameRate(tickSeconds ? 1.0f : View.REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE);
+        return clock;
     }
 
     private int readBatteryPercent() {

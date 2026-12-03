@@ -47,11 +47,11 @@ public final class SamsungClockPrefs {
 
     public static final int CALL_NONE = 0, CALL_AUDIO_ONLY = 1, CALL_ACTIVE = 2;
     public static final int AMPM_HIDDEN = 0, AMPM_NORMAL = 1, AMPM_SMALL = 2;
-    public static final int DATE_POS_AFTER = 0, DATE_POS_BEFORE = 1;
+    public static final int DATE_POS_AFTER = 0, DATE_POS_BEFORE = 1, DATE_POS_BELOW = 2, DATE_POS_ABOVE = 3;
     public static final int FONT_DEFAULT = 0, FONT_REGULAR = 1, FONT_BOLD = 2, FONT_MONOSPACE = 3, FONT_SERIF = 4;
     public static final int COLOR_AUTO = 0, COLOR_DYNAMIC = 1, COLOR_WHITE = 2, COLOR_BLUE = 3, COLOR_MINT = 4, COLOR_AMBER = 5, COLOR_CORAL = 6;
     public static final int PILL_NONE = 0, PILL_SUBTLE = 1, PILL_DYNAMIC = 2, PILL_BLUE = 3, PILL_DARK = 4;
-    public static final int TAP_ACTION_CLOCK = 0, TAP_ACTION_CALENDAR = 1, TAP_ACTION_SETTINGS = 2, TAP_ACTION_NONE = 3;
+    public static final int TAP_ACTION_CLOCK = 0, TAP_ACTION_CALENDAR = 1, TAP_ACTION_SETTINGS = 2;
 
     public static final float DEFAULT_TEXT_SIZE_DP = 15.0f;
     public static final float MIN_TEXT_SIZE_DP = 10.0f;
@@ -112,13 +112,17 @@ public final class SamsungClockPrefs {
     public record ClockSpec(
             CharSequence format24,
             CharSequence format12,
+            CharSequence line2Format24,
+            CharSequence line2Format12,
             CharSequence stockFormat24,
             CharSequence stockFormat12,
             String cardTime24,
             String cardTime12,
             String cardDatePattern,
             String peekDateTitle,
+            boolean stacked,
             float textSizeDp,
+            float line2TextSizeDp,
             int minTextWidthPx,
             int textColor,
             int chipBgColor,
@@ -241,14 +245,14 @@ public final class SamsungClockPrefs {
         boolean pad12h = p.getBoolean(KEY_LEADING_ZERO_12H, false);
         boolean showDate = isShowDateEnabled(c, p, tokens);
         int dateFmt = getQuickStarDateFormat(c);
-        int datePos = getInt(p, KEY_DATE_POSITION, DATE_POS_AFTER, DATE_POS_BEFORE);
+        int datePos = getInt(p, KEY_DATE_POSITION, DATE_POS_AFTER, DATE_POS_ABOVE);
         int amPmStyle = !tokens.contains(TOKEN_SHOW_AMPM)
                 ? AMPM_HIDDEN
                 : (p.getBoolean(KEY_SMALL_AMPM, false) ? AMPM_SMALL : AMPM_NORMAL);
         int fontStyle = getInt(p, KEY_FONT_STYLE, FONT_DEFAULT, FONT_SERIF);
         int colorMode = getInt(p, KEY_TEXT_COLOR_MODE, COLOR_AUTO, COLOR_CORAL);
         int pillStyle = getInt(p, KEY_PILL_STYLE, PILL_NONE, PILL_DARK);
-        int tapAction = getInt(p, KEY_TAP_ACTION, TAP_ACTION_CLOCK, TAP_ACTION_NONE);
+        int tapAction = getInt(p, KEY_TAP_ACTION, TAP_ACTION_CLOCK, TAP_ACTION_SETTINGS);
         float textSizeDp = getDp(p, KEY_TEXT_SIZE_DP, DEFAULT_TEXT_SIZE_DP, MIN_TEXT_SIZE_DP, MAX_TEXT_SIZE_DP);
         float leftGapDp = getDp(p, KEY_START_OFFSET_DP, 0f, MIN_GAP_DP, MAX_GAP_DP);
         float rightGapDp = getDp(p, KEY_END_OFFSET_DP, 0f, MIN_GAP_DP, MAX_GAP_DP);
@@ -603,18 +607,9 @@ public final class SamsungClockPrefs {
         return out;
     }
 
-    private static CharSequence buildStyledFormat(
-            CharSequence styledTime, String datePat, int datePos, String sep, boolean isRtl, int fontStyle) {
-        CharSequence combined;
-        if (datePat.isEmpty()) {
-            combined = styledTime;
-        } else {
-            combined = ((datePos == DATE_POS_BEFORE) != isRtl)
-                    ? concatSpanned(datePat, sep, styledTime)
-                    : concatSpanned(styledTime, sep, datePat);
-        }
-        if (fontStyle == FONT_DEFAULT || combined.length() == 0) return combined;
-        SpannableStringBuilder out = concatSpanned(combined);
+    private static CharSequence applyFontStyle(CharSequence text, int fontStyle) {
+        if (fontStyle == FONT_DEFAULT || text.length() == 0) return text;
+        SpannableStringBuilder out = concatSpanned(text);
         switch (fontStyle) {
             case FONT_REGULAR -> spanAll(out, new StyleSpan(Typeface.NORMAL, -200));
             case FONT_BOLD -> spanAll(out, new StyleSpan(Typeface.BOLD, 150));
@@ -631,6 +626,16 @@ public final class SamsungClockPrefs {
         return out;
     }
 
+    private static CharSequence buildInlineFormat(
+            CharSequence styledTime, String datePat, int datePos, String sep, boolean isRtl, int fontStyle) {
+        CharSequence combined = datePat.isEmpty()
+                ? styledTime
+                : (((datePos == DATE_POS_BEFORE) != isRtl)
+                        ? concatSpanned(datePat, sep, styledTime)
+                        : concatSpanned(styledTime, sep, datePat));
+        return applyFontStyle(combined, fontStyle);
+    }
+
     private static void spanAll(SpannableStringBuilder ssb, Object span) {
         ssb.setSpan(span, 0, ssb.length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE);
     }
@@ -641,6 +646,7 @@ public final class SamsungClockPrefs {
         boolean smallSec = s.showSec() && s.smallSec();
         boolean showAmPm = s.amPmStyle() != AMPM_HIDDEN;
         int datePos = s.showDate() ? s.datePos() : DATE_POS_AFTER;
+        boolean stacked = s.showDate() && (datePos == DATE_POS_BELOW || datePos == DATE_POS_ABOVE);
         Date now = new Date();
 
         String cardDatePattern = DateFormat.getBestDateTimePattern(locale, "EEEEMMMMd").trim();
@@ -663,44 +669,81 @@ public final class SamsungClockPrefs {
 
         CharSequence styled24 = applyTimeSubSpans(time24, smallSec, false);
         CharSequence styled12 = applyTimeSubSpans(time12, smallSec, s.amPmStyle() == AMPM_SMALL);
-        String sep = "  ";
-        CharSequence fmt24 = buildStyledFormat(styled24, datePat, datePos, sep, isRtl, s.fontStyle());
-        CharSequence fmt12 = buildStyledFormat(styled12, datePat, datePos, sep, isRtl, s.fontStyle());
-        CharSequence sample = DateFormat.format(s.is24h() ? fmt24 : fmt12, now);
-
         DisplayMetrics dm = c.getResources().getDisplayMetrics();
-        float textSizeDp = s.textSizeDp();
         float maxTextWidthDp = Math.max(64f, 104f - (10f + padStartDp + padEndDp + startMarginDp + endMarginDp));
 
         TextPaint paint = new TextPaint(TextPaint.ANTI_ALIAS_FLAG);
         paint.setTypeface(secFont(600));
         paint.setFontFeatureSettings("tnum");
-        paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, textSizeDp, dm));
 
-        float measuredPx = Layout.getDesiredWidth(sample, paint);
-        float measuredDp = (measuredPx / dm.density) + 2f;
-        if (measuredDp > maxTextWidthDp) {
-            if (s.showDate()) {
-                sep = " ";
-                fmt24 = buildStyledFormat(styled24, datePat, datePos, sep, isRtl, s.fontStyle());
-                fmt12 = buildStyledFormat(styled12, datePat, datePos, sep, isRtl, s.fontStyle());
-                sample = DateFormat.format(s.is24h() ? fmt24 : fmt12, now);
-                measuredPx = Layout.getDesiredWidth(sample, paint);
-                measuredDp = (measuredPx / dm.density) + 2f;
-            }
+        CharSequence line1Fmt24, line1Fmt12, line2Fmt24, line2Fmt12;
+        float line1SizeDp, line2SizeDp;
+        String sep = "  ";
+        float measuredPx;
+
+        if (stacked) {
+            CharSequence styledTime24 = applyFontStyle(styled24, s.fontStyle());
+            CharSequence styledTime12 = applyFontStyle(styled12, s.fontStyle());
+            CharSequence styledDate = applyFontStyle(datePat, s.fontStyle());
+            float timeSizeDp = Math.max(8f, Math.min(13.5f, Math.round(s.textSizeDp() * 0.72f * 10f) / 10f));
+            float dateSizeDp = Math.max(6.5f, Math.min(10.5f, Math.round(s.textSizeDp() * 0.55f * 10f) / 10f));
+            boolean dateTop = datePos == DATE_POS_ABOVE;
+            line1Fmt24 = dateTop ? styledDate : styledTime24;
+            line1Fmt12 = dateTop ? styledDate : styledTime12;
+            line2Fmt24 = dateTop ? styledTime24 : styledDate;
+            line2Fmt12 = dateTop ? styledTime12 : styledDate;
+            line1SizeDp = dateTop ? dateSizeDp : timeSizeDp;
+            line2SizeDp = dateTop ? timeSizeDp : dateSizeDp;
+
+            CharSequence s1 = DateFormat.format(s.is24h() ? line1Fmt24 : line1Fmt12, now);
+            CharSequence s2 = DateFormat.format(s.is24h() ? line2Fmt24 : line2Fmt12, now);
+            measuredPx = Math.max(measureLinePx(paint, dm, s1, line1SizeDp), measureLinePx(paint, dm, s2, line2SizeDp));
+            float measuredDp = (measuredPx / dm.density) + 2f;
             if (measuredDp > maxTextWidthDp && measuredDp > 0f) {
-                textSizeDp = Math.max(MIN_TEXT_SIZE_DP, (float) (Math.floor(textSizeDp * (maxTextWidthDp / measuredDp) * 10f) / 10f));
-                paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, textSizeDp, dm));
-                measuredPx = Layout.getDesiredWidth(sample, paint);
+                float scale = maxTextWidthDp / measuredDp;
+                line1SizeDp = Math.max(6.5f, (float) (Math.floor(line1SizeDp * scale * 10f) / 10f));
+                line2SizeDp = Math.max(6.5f, (float) (Math.floor(line2SizeDp * scale * 10f) / 10f));
+                measuredPx = Math.max(measureLinePx(paint, dm, s1, line1SizeDp), measureLinePx(paint, dm, s2, line2SizeDp));
+            }
+        } else {
+            line1Fmt24 = buildInlineFormat(styled24, datePat, datePos, sep, isRtl, s.fontStyle());
+            line1Fmt12 = buildInlineFormat(styled12, datePat, datePos, sep, isRtl, s.fontStyle());
+            line2Fmt24 = "";
+            line2Fmt12 = "";
+            line1SizeDp = s.textSizeDp();
+            line2SizeDp = 0f;
+
+            CharSequence sample = DateFormat.format(s.is24h() ? line1Fmt24 : line1Fmt12, now);
+            measuredPx = measureLinePx(paint, dm, sample, line1SizeDp);
+            float measuredDp = (measuredPx / dm.density) + 2f;
+            if (measuredDp > maxTextWidthDp) {
+                if (s.showDate()) {
+                    sep = " ";
+                    line1Fmt24 = buildInlineFormat(styled24, datePat, datePos, sep, isRtl, s.fontStyle());
+                    line1Fmt12 = buildInlineFormat(styled12, datePat, datePos, sep, isRtl, s.fontStyle());
+                    sample = DateFormat.format(s.is24h() ? line1Fmt24 : line1Fmt12, now);
+                    measuredPx = measureLinePx(paint, dm, sample, line1SizeDp);
+                    measuredDp = (measuredPx / dm.density) + 2f;
+                }
+                if (measuredDp > maxTextWidthDp && measuredDp > 0f) {
+                    line1SizeDp = Math.max(MIN_TEXT_SIZE_DP, (float) (Math.floor(line1SizeDp * (maxTextWidthDp / measuredDp) * 10f) / 10f));
+                    measuredPx = measureLinePx(paint, dm, sample, line1SizeDp);
+                }
             }
         }
 
         String stockFmt24 = datePat.isEmpty() ? stockTime24 : (isRtl ? datePat + sep + stockTime24 : stockTime24 + sep + datePat);
         String stockFmt12 = datePat.isEmpty() ? stockTime12 : (isRtl ? datePat + sep + stockTime12 : stockTime12 + sep + datePat);
         return new ClockSpec(
-                fmt24, fmt12, stockFmt24, stockFmt12, cardTime24, cardTime12, cardDatePattern,
-                peekTitle, textSizeDp, (int) Math.ceil(measuredPx), s.textColor(), s.chipBgColor(),
+                line1Fmt24, line1Fmt12, line2Fmt24, line2Fmt12, stockFmt24, stockFmt12,
+                cardTime24, cardTime12, cardDatePattern, peekTitle, stacked, line1SizeDp, line2SizeDp,
+                (int) Math.ceil(measuredPx), s.textColor(), s.chipBgColor(),
                 padStartDp, padEndDp, startMarginDp, endMarginDp);
+    }
+
+    private static float measureLinePx(TextPaint paint, DisplayMetrics dm, CharSequence text, float sizeDp) {
+        paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, sizeDp, dm));
+        return Layout.getDesiredWidth(text, paint);
     }
 
     public static Typeface secFont(int weight) {
