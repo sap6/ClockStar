@@ -6,8 +6,8 @@
 
 ## Features
 
-- Live seconds
-- Left & right spacing adjustment
+- Show seconds on the status bar clock
+- Adjust left and right clock spacing
 
 ## Setup
 
