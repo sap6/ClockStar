@@ -39,6 +39,7 @@ public final class SamsungClockPrefs {
     public static final String KEY_FONT_STYLE = "clock_font_style";
     public static final String KEY_TEXT_COLOR_MODE = "clock_text_color_mode";
     public static final String KEY_PILL_STYLE = "clock_pill_style";
+    public static final String KEY_TAP_ACTION = "tap_action";
     public static final String KEY_TEXT_SIZE_DP = "clock_text_size_dp";
     public static final String KEY_START_OFFSET_DP = "start_offset_dp";
     public static final String KEY_END_OFFSET_DP = "end_offset_dp";
@@ -74,6 +75,10 @@ public final class SamsungClockPrefs {
     public static final int PILL_DYNAMIC = 2;
     public static final int PILL_BLUE = 3;
     public static final int PILL_DARK = 4;
+
+    public static final int TAP_ACTION_CLOCK = 0;
+    public static final int TAP_ACTION_CALENDAR = 1;
+    public static final int TAP_ACTION_SETTINGS = 2;
 
     public static final float DEFAULT_TEXT_SIZE_DP = 15.0f;
     public static final float MIN_TEXT_SIZE_DP = 10.0f;
@@ -283,6 +288,19 @@ public final class SamsungClockPrefs {
     public static void setPillStyle(Context context, int style) {
         int clamped = (style >= PILL_NONE && style <= PILL_DARK) ? style : PILL_NONE;
         ClockChipManager.getPrefs(context).edit().putInt(KEY_PILL_STYLE, clamped).apply();
+    }
+
+    public static int getTapAction(Context context) {
+        int v = ClockChipManager.getPrefs(context).getInt(KEY_TAP_ACTION, TAP_ACTION_CLOCK);
+        return (v >= TAP_ACTION_CLOCK && v <= TAP_ACTION_SETTINGS) ? v : TAP_ACTION_CLOCK;
+    }
+
+    public static void setTapAction(Context context, int action) {
+        int clamped =
+                (action >= TAP_ACTION_CLOCK && action <= TAP_ACTION_SETTINGS)
+                        ? action
+                        : TAP_ACTION_CLOCK;
+        ClockChipManager.getPrefs(context).edit().putInt(KEY_TAP_ACTION, clamped).apply();
     }
 
     public static int resolveChipBgColor(Context context, int pillStyle) {
@@ -1069,6 +1087,8 @@ public final class SamsungClockPrefs {
                 + getFontStyle(context)
                 + "|"
                 + pillStyle
+                + "|"
+                + getTapAction(context)
                 + "|"
                 + Integer.toHexString(resolveTextColor(context, pillStyle))
                 + "|"

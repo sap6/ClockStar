@@ -729,7 +729,23 @@ public final class MainActivity extends Activity {
 
     private View buildHomeIconCard() {
         LinearLayout card = makeRoundedCard(bgCard, 26);
+        int tapAction = SamsungClockPrefs.getTapAction(this);
         boolean showIcon = SamsungClockPrefs.isLauncherIconEnabled(this);
+
+        String[] tapLabels = {"Clock", "Calendar", "ClockStar settings"};
+        card.addView(
+                makeValueRow(
+                        "Tap action",
+                        tapLabels[tapAction],
+                        true,
+                        v ->
+                                showChoiceDialog(
+                                        "Tap action",
+                                        tapLabels,
+                                        tapAction,
+                                        which -> SamsungClockPrefs.setTapAction(this, which))));
+        card.addView(makeDivider());
+
         card.addView(
                 makeSwitchRow(
                         "Show app on Home screen",

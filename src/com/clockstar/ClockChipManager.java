@@ -238,7 +238,20 @@ public final class ClockChipManager {
                 spec.endMarginDp,
                 TypedValue.COMPLEX_UNIT_DIP);
 
-        PendingIntent tapPi = buildOpenClockPendingIntent(appCtx);
+        int tapAction = SamsungClockPrefs.getTapAction(appCtx);
+        PendingIntent tapPi = buildTapPendingIntent(appCtx, tapAction);
+        String btnLabel =
+                tapAction == SamsungClockPrefs.TAP_ACTION_CALENDAR
+                        ? "Calendar"
+                        : (tapAction == SamsungClockPrefs.TAP_ACTION_SETTINGS
+                                ? "Settings"
+                                : "Clock");
+        String tapSubtitle =
+                tapAction == SamsungClockPrefs.TAP_ACTION_CALENDAR
+                        ? "Tap to open Calendar"
+                        : (tapAction == SamsungClockPrefs.TAP_ACTION_SETTINGS
+                                ? "Tap to open ClockStar"
+                                : "Tap to open Clock");
 
         // Wakes BootReceiver immediately if the user swipes the stacked Now Bar card away.
         Intent deleteIntent =
@@ -257,6 +270,7 @@ public final class ClockChipManager {
         cardRv.setCharSequence(R.id.card_live_time, "setFormat12Hour", spec.cardTime12);
         cardRv.setCharSequence(R.id.card_live_date, "setFormat24Hour", spec.cardDatePattern);
         cardRv.setCharSequence(R.id.card_live_date, "setFormat12Hour", spec.cardDatePattern);
+        cardRv.setTextViewText(R.id.card_open_clock_btn, btnLabel);
         cardRv.setOnClickPendingIntent(R.id.card_clock_root, tapPi);
         cardRv.setOnClickPendingIntent(R.id.card_open_clock_btn, tapPi);
 
@@ -267,14 +281,14 @@ public final class ClockChipManager {
         extras.putParcelable("android.ongoingActivityNoti.subScreenExpandedRemoteView", cardRv);
         extras.putInt("android.ongoingActivityNoti.chipBgColor", spec.chipBgColor);
         extras.putString("android.ongoingActivityNoti.primaryInfo", spec.peekDateTitle);
-        extras.putString("android.ongoingActivityNoti.secondaryInfo", "Tap to open Clock");
+        extras.putString("android.ongoingActivityNoti.secondaryInfo", tapSubtitle);
         extras.putBoolean("android.requestPromotedOngoing", true);
 
         Notification notif =
                 new Notification.Builder(appCtx, CHANNEL_ID)
                         .setSmallIcon(R.drawable.ic_clock_sec)
                         .setContentTitle(spec.peekDateTitle)
-                        .setContentText("Tap to open Clock")
+                        .setContentText(tapSubtitle)
                         .setGroup("INSIGNIFICANT")
                         .setGroupSummary(false)
                         .setOngoing(true)
@@ -311,8 +325,8 @@ public final class ClockChipManager {
     }
 
     @SuppressWarnings("deprecation")
-    private static PendingIntent buildOpenClockPendingIntent(Context context) {
-        Intent intent = buildOpenClockIntent(context);
+    private static PendingIntent buildTapPendingIntent(Context context, int tapAction) {
+        Intent intent = buildTapActionIntent(context, tapAction);
         int balMode =
                 android.os.Build.VERSION.SDK_INT >= 36
                         ? ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS
@@ -323,10 +337,67 @@ public final class ClockChipManager {
                         .toBundle();
         return PendingIntent.getActivity(
                 context,
-                NOTIF_ID,
+                7710 + tapAction,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE,
                 options);
+    }
+
+    public static Intent buildTapActionIntent(Context context, int tapAction) {
+        if (tapAction == SamsungClockPrefs.TAP_ACTION_SETTINGS) {
+            return new Intent(context, MainActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        }
+        if (tapAction == SamsungClockPrefs.TAP_ACTION_CALENDAR) {
+            return buildOpenCalendarIntent(context);
+        }
+        return buildOpenClockIntent(context);
+    }
+
+    public static Intent buildOpenCalendarIntent(Context context) {
+        try {
+            PackageManager pm = context.getPackageManager();
+            PackageManager.ResolveInfoFlags flags =
+                    PackageManager.ResolveInfoFlags.of(
+                            PackageManager.MATCH_DIRECT_BOOT_AWARE
+                                    | PackageManager.MATCH_DIRECT_BOOT_UNAWARE);
+
+            for (String pkg :
+                    new String[] {
+                        "com.samsung.android.calendar", "com.google.android.calendar"
+                    }) {
+                Intent launcher =
+                        new Intent(Intent.ACTION_MAIN)
+                                .addCategory(Intent.CATEGORY_LAUNCHER)
+                                .setPackage(pkg);
+                List<ResolveInfo> matches = pm.queryIntentActivities(launcher, flags);
+                if (!matches.isEmpty() && matches.get(0).activityInfo != null) {
+                    ActivityInfo ai = matches.get(0).activityInfo;
+                    return new Intent(Intent.ACTION_MAIN)
+                            .addCategory(Intent.CATEGORY_LAUNCHER)
+                            .setComponent(new ComponentName(ai.packageName, ai.name))
+                            .addFlags(
+                                    Intent.FLAG_ACTIVITY_NEW_TASK
+                                            | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                }
+            }
+
+            Intent selector =
+                    Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR);
+            List<ResolveInfo> calMatches = pm.queryIntentActivities(selector, flags);
+            if (!calMatches.isEmpty() && calMatches.get(0).activityInfo != null) {
+                ActivityInfo ai = calMatches.get(0).activityInfo;
+                return new Intent(Intent.ACTION_MAIN)
+                        .addCategory(Intent.CATEGORY_LAUNCHER)
+                        .setComponent(new ComponentName(ai.packageName, ai.name))
+                        .addFlags(
+                                Intent.FLAG_ACTIVITY_NEW_TASK
+                                        | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            }
+            return selector.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        } catch (Throwable ignored) {
+        }
+        return new Intent(Settings.ACTION_DATE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     }
 
     public static Intent buildOpenClockIntent(Context context) {
