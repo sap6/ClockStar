@@ -47,11 +47,11 @@ public final class SamsungClockPrefs {
 
     public static final int CALL_NONE = 0, CALL_AUDIO_ONLY = 1, CALL_ACTIVE = 2;
     public static final int AMPM_HIDDEN = 0, AMPM_NORMAL = 1, AMPM_SMALL = 2;
-    public static final int DATE_POS_AFTER = 0, DATE_POS_BEFORE = 1, DATE_POS_BELOW = 2, DATE_POS_ABOVE = 3;
+    public static final int DATE_POS_AFTER = 0, DATE_POS_BEFORE = 1;
     public static final int FONT_DEFAULT = 0, FONT_REGULAR = 1, FONT_BOLD = 2, FONT_MONOSPACE = 3, FONT_SERIF = 4;
     public static final int COLOR_AUTO = 0, COLOR_DYNAMIC = 1, COLOR_WHITE = 2, COLOR_BLUE = 3, COLOR_MINT = 4, COLOR_AMBER = 5, COLOR_CORAL = 6;
     public static final int PILL_NONE = 0, PILL_SUBTLE = 1, PILL_DYNAMIC = 2, PILL_BLUE = 3, PILL_DARK = 4;
-    public static final int TAP_ACTION_CLOCK = 0, TAP_ACTION_CALENDAR = 1, TAP_ACTION_SETTINGS = 2;
+    public static final int TAP_ACTION_CLOCK = 0, TAP_ACTION_CALENDAR = 1, TAP_ACTION_SETTINGS = 2, TAP_ACTION_NONE = 3;
 
     public static final float DEFAULT_TEXT_SIZE_DP = 15.0f;
     public static final float MIN_TEXT_SIZE_DP = 10.0f;
@@ -118,7 +118,6 @@ public final class SamsungClockPrefs {
             String cardTime12,
             String cardDatePattern,
             String peekDateTitle,
-            boolean stacked,
             float textSizeDp,
             int minTextWidthPx,
             int textColor,
@@ -242,14 +241,14 @@ public final class SamsungClockPrefs {
         boolean pad12h = p.getBoolean(KEY_LEADING_ZERO_12H, false);
         boolean showDate = isShowDateEnabled(c, p, tokens);
         int dateFmt = getQuickStarDateFormat(c);
-        int datePos = getInt(p, KEY_DATE_POSITION, DATE_POS_AFTER, DATE_POS_ABOVE);
+        int datePos = getInt(p, KEY_DATE_POSITION, DATE_POS_AFTER, DATE_POS_BEFORE);
         int amPmStyle = !tokens.contains(TOKEN_SHOW_AMPM)
                 ? AMPM_HIDDEN
                 : (p.getBoolean(KEY_SMALL_AMPM, false) ? AMPM_SMALL : AMPM_NORMAL);
         int fontStyle = getInt(p, KEY_FONT_STYLE, FONT_DEFAULT, FONT_SERIF);
         int colorMode = getInt(p, KEY_TEXT_COLOR_MODE, COLOR_AUTO, COLOR_CORAL);
         int pillStyle = getInt(p, KEY_PILL_STYLE, PILL_NONE, PILL_DARK);
-        int tapAction = getInt(p, KEY_TAP_ACTION, TAP_ACTION_CLOCK, TAP_ACTION_SETTINGS);
+        int tapAction = getInt(p, KEY_TAP_ACTION, TAP_ACTION_CLOCK, TAP_ACTION_NONE);
         float textSizeDp = getDp(p, KEY_TEXT_SIZE_DP, DEFAULT_TEXT_SIZE_DP, MIN_TEXT_SIZE_DP, MAX_TEXT_SIZE_DP);
         float leftGapDp = getDp(p, KEY_START_OFFSET_DP, 0f, MIN_GAP_DP, MAX_GAP_DP);
         float rightGapDp = getDp(p, KEY_END_OFFSET_DP, 0f, MIN_GAP_DP, MAX_GAP_DP);
@@ -609,12 +608,6 @@ public final class SamsungClockPrefs {
         CharSequence combined;
         if (datePat.isEmpty()) {
             combined = styledTime;
-        } else if (datePos == DATE_POS_BELOW || datePos == DATE_POS_ABOVE) {
-            SpannableStringBuilder scaledDate = new SpannableStringBuilder(datePat);
-            spanAll(scaledDate, new RelativeSizeSpan(0.76f));
-            combined = datePos == DATE_POS_BELOW
-                    ? concatSpanned(styledTime, "\n", scaledDate)
-                    : concatSpanned(scaledDate, "\n", styledTime);
         } else {
             combined = ((datePos == DATE_POS_BEFORE) != isRtl)
                     ? concatSpanned(datePat, sep, styledTime)
@@ -648,7 +641,6 @@ public final class SamsungClockPrefs {
         boolean smallSec = s.showSec() && s.smallSec();
         boolean showAmPm = s.amPmStyle() != AMPM_HIDDEN;
         int datePos = s.showDate() ? s.datePos() : DATE_POS_AFTER;
-        boolean stacked = s.showDate() && (datePos == DATE_POS_BELOW || datePos == DATE_POS_ABOVE);
         Date now = new Date();
 
         String cardDatePattern = DateFormat.getBestDateTimePattern(locale, "EEEEMMMMd").trim();
@@ -677,7 +669,7 @@ public final class SamsungClockPrefs {
         CharSequence sample = DateFormat.format(s.is24h() ? fmt24 : fmt12, now);
 
         DisplayMetrics dm = c.getResources().getDisplayMetrics();
-        float textSizeDp = stacked ? Math.max(9f, Math.round(s.textSizeDp() * 0.78f * 10f) / 10f) : s.textSizeDp();
+        float textSizeDp = s.textSizeDp();
         float maxTextWidthDp = Math.max(64f, 104f - (10f + padStartDp + padEndDp + startMarginDp + endMarginDp));
 
         TextPaint paint = new TextPaint(TextPaint.ANTI_ALIAS_FLAG);
@@ -688,7 +680,7 @@ public final class SamsungClockPrefs {
         float measuredPx = Layout.getDesiredWidth(sample, paint);
         float measuredDp = (measuredPx / dm.density) + 2f;
         if (measuredDp > maxTextWidthDp) {
-            if (s.showDate() && !stacked) {
+            if (s.showDate()) {
                 sep = " ";
                 fmt24 = buildStyledFormat(styled24, datePat, datePos, sep, isRtl, s.fontStyle());
                 fmt12 = buildStyledFormat(styled12, datePat, datePos, sep, isRtl, s.fontStyle());
@@ -697,8 +689,7 @@ public final class SamsungClockPrefs {
                 measuredDp = (measuredPx / dm.density) + 2f;
             }
             if (measuredDp > maxTextWidthDp && measuredDp > 0f) {
-                float floor = stacked ? 8.5f : MIN_TEXT_SIZE_DP;
-                textSizeDp = Math.max(floor, (float) (Math.floor(textSizeDp * (maxTextWidthDp / measuredDp) * 10f) / 10f));
+                textSizeDp = Math.max(MIN_TEXT_SIZE_DP, (float) (Math.floor(textSizeDp * (maxTextWidthDp / measuredDp) * 10f) / 10f));
                 paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, textSizeDp, dm));
                 measuredPx = Layout.getDesiredWidth(sample, paint);
             }
@@ -708,7 +699,7 @@ public final class SamsungClockPrefs {
         String stockFmt12 = datePat.isEmpty() ? stockTime12 : (isRtl ? datePat + sep + stockTime12 : stockTime12 + sep + datePat);
         return new ClockSpec(
                 fmt24, fmt12, stockFmt24, stockFmt12, cardTime24, cardTime12, cardDatePattern,
-                peekTitle, stacked, textSizeDp, (int) Math.ceil(measuredPx), s.textColor(), s.chipBgColor(),
+                peekTitle, textSizeDp, (int) Math.ceil(measuredPx), s.textColor(), s.chipBgColor(),
                 padStartDp, padEndDp, startMarginDp, endMarginDp);
     }
 

@@ -19,6 +19,7 @@ import android.provider.AlarmClock;
 import android.provider.Settings;
 import android.service.notification.StatusBarNotification;
 import android.util.TypedValue;
+import android.view.View;
 import android.widget.RemoteViews;
 import java.util.LinkedHashSet;
 
@@ -32,9 +33,9 @@ public final class ClockChipManager {
     public static final String NOTIF_TAG = "clock_sec";
     public static final int NOTIF_ID = 7701;
 
-    private static final String[] TAP_BTN_LABELS = {"Clock", "Calendar", "Settings"};
+    private static final String[] TAP_BTN_LABELS = {"Clock", "Calendar", "Settings", ""};
     private static final String[] TAP_SUBTITLES = {
-        "Tap to open Clock", "Tap to open Calendar", "Tap to open ClockStar"
+        "Tap to open Clock", "Tap to open Calendar", "Tap to open ClockStar", ""
     };
 
     private static Handler sMainHandler;
@@ -221,9 +222,7 @@ public final class ClockChipManager {
         int padLeftPx = state.isRtl() ? padEndPx : padStartPx;
         int padRightPx = state.isRtl() ? padStartPx : padEndPx;
 
-        RemoteViews chipRv = new RemoteViews(
-                appCtx.getPackageName(),
-                spec.stacked() ? R.layout.chip_clock_stacked : R.layout.chip_clock_seamless);
+        RemoteViews chipRv = new RemoteViews(appCtx.getPackageName(), R.layout.chip_clock_seamless);
         // setMinWidth gives OngoingChipLayoutResolver the detached width without static text.
         chipRv.setInt(R.id.status_bar_seconds_clock, "setMinWidth", spec.minTextWidthPx() + padLeftPx + padRightPx);
         chipRv.setCharSequence(R.id.status_bar_seconds_clock, "setFormat24Hour", spec.format24());
@@ -235,7 +234,8 @@ public final class ClockChipManager {
         chipRv.setViewLayoutMargin(R.id.status_bar_seconds_clock, RemoteViews.MARGIN_END, spec.endMarginDp(), TypedValue.COMPLEX_UNIT_DIP);
 
         int tapAction = state.tapAction();
-        PendingIntent tapPi = buildTapPendingIntent(appCtx, tapAction);
+        PendingIntent tapPi = tapAction == SamsungClockPrefs.TAP_ACTION_NONE
+                ? null : buildTapPendingIntent(appCtx, tapAction);
         String tapSubtitle = TAP_SUBTITLES[tapAction];
 
         PendingIntent deletePi = PendingIntent.getBroadcast(
@@ -251,9 +251,14 @@ public final class ClockChipManager {
         cardRv.setCharSequence(R.id.card_live_time, "setFormat12Hour", spec.cardTime12());
         cardRv.setCharSequence(R.id.card_live_date, "setFormat24Hour", spec.cardDatePattern());
         cardRv.setCharSequence(R.id.card_live_date, "setFormat12Hour", spec.cardDatePattern());
-        cardRv.setTextViewText(R.id.card_open_clock_btn, TAP_BTN_LABELS[tapAction]);
-        cardRv.setOnClickPendingIntent(R.id.card_clock_root, tapPi);
-        cardRv.setOnClickPendingIntent(R.id.card_open_clock_btn, tapPi);
+        if (tapPi != null) {
+            cardRv.setViewVisibility(R.id.card_open_clock_btn, View.VISIBLE);
+            cardRv.setTextViewText(R.id.card_open_clock_btn, TAP_BTN_LABELS[tapAction]);
+            cardRv.setOnClickPendingIntent(R.id.card_clock_root, tapPi);
+            cardRv.setOnClickPendingIntent(R.id.card_open_clock_btn, tapPi);
+        } else {
+            cardRv.setViewVisibility(R.id.card_open_clock_btn, View.GONE);
+        }
 
         Bundle extras = new Bundle();
         extras.putInt("android.ongoingActivityNoti.style", 1);
@@ -261,13 +266,12 @@ public final class ClockChipManager {
         extras.putParcelable("android.ongoingActivityNoti.subScreenExpandedRemoteView", cardRv);
         extras.putInt("android.ongoingActivityNoti.chipBgColor", spec.chipBgColor());
         extras.putString("android.ongoingActivityNoti.primaryInfo", spec.peekDateTitle());
-        extras.putString("android.ongoingActivityNoti.secondaryInfo", tapSubtitle);
+        if (!tapSubtitle.isEmpty()) extras.putString("android.ongoingActivityNoti.secondaryInfo", tapSubtitle);
         extras.putBoolean("android.requestPromotedOngoing", true);
 
-        Notification notif = new Notification.Builder(appCtx, CHANNEL_ID)
+        Notification.Builder nb = new Notification.Builder(appCtx, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_clock_sec)
                 .setContentTitle(spec.peekDateTitle())
-                .setContentText(tapSubtitle)
                 .setGroup("INSIGNIFICANT")
                 .setGroupSummary(false)
                 .setOngoing(true)
@@ -275,10 +279,11 @@ public final class ClockChipManager {
                 .setShowWhen(false)
                 .setVisibility(Notification.VISIBILITY_SECRET)
                 .setCategory(Notification.CATEGORY_STATUS)
-                .setContentIntent(tapPi)
                 .setDeleteIntent(deletePi)
-                .addExtras(extras)
-                .build();
+                .addExtras(extras);
+        if (!tapSubtitle.isEmpty()) nb.setContentText(tapSubtitle);
+        if (tapPi != null) nb.setContentIntent(tapPi);
+        Notification notif = nb.build();
 
         cancelPendingFollowUp();
         nm.notify(NOTIF_TAG, NOTIF_ID, notif);

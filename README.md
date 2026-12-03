@@ -6,9 +6,9 @@
 
 Status bar clock customisation for Samsung One UI 7+.
 
-- Seconds, inline or two-line date, and 12/24-hour formatting
+- Seconds, date, and 12/24-hour formatting
 - Font, size, color, pill background, and spacing
-- Popup tap shortcut (Clock, Calendar, or settings)
+- Popup tap shortcut (Clock, Calendar, settings, or none)
 
 ## Setup
 

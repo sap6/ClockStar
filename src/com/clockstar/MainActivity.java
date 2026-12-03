@@ -51,16 +51,14 @@ public final class MainActivity extends Activity {
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
 
-    private static final String[] DATE_POS_LABELS = {
-        "Right of time", "Left of time", "Below time (2 lines)", "Above time (2 lines)"
-    };
+    private static final String[] DATE_POS_LABELS = {"Right of time", "Left of time"};
     private static final String[] AMPM_LABELS = {"Hidden", "Normal", "Small"};
     private static final String[] FONT_LABELS = {"Default", "Regular", "Bold", "Monospace", "Serif"};
     private static final String[] COLOR_LABELS = {
         "Auto", "Dynamic accent", "White", "Blue", "Mint", "Amber", "Coral"
     };
     private static final String[] PILL_LABELS = {"None", "Subtle", "Dynamic accent", "Blue", "Dark"};
-    private static final String[] TAP_LABELS = {"Clock", "Calendar", "ClockStar settings"};
+    private static final String[] TAP_LABELS = {"Clock", "Calendar", "ClockStar settings", "None"};
 
     private static final Uri[] OBSERVED_URIS = {
         Settings.Secure.getUriFor("icon_blacklist"),
@@ -367,7 +365,6 @@ public final class MainActivity extends Activity {
         strip.setBackground(makeStrokeDrawable(
                 darkSurface ? 0xFF131418 : 0xFFE9ECF2, 19f, darkSurface ? 0x1AFFFFFF : 0x14000000));
 
-        boolean useStacked = chipActive && spec.stacked();
         int stockColor = darkSurface ? SamsungClockPrefs.STATUS_BAR_LIGHT_TEXT : SamsungClockPrefs.STATUS_BAR_DARK_TEXT;
 
         TextClock clock = new TextClock(this);
@@ -378,11 +375,7 @@ public final class MainActivity extends Activity {
         clock.setTypeface(SamsungClockPrefs.secFont(600));
         clock.setFontFeatureSettings("tnum");
         clock.setIncludeFontPadding(false);
-        clock.setSingleLine(!useStacked);
-        if (useStacked) {
-            clock.setMaxLines(2);
-            clock.setLineSpacing(0f, 0.86f);
-        }
+        clock.setSingleLine(true);
         clock.setEllipsize(null);
         clock.setRequestedFrameRate(chipActive && s.showSec() ? 1.0f : View.REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE);
 
