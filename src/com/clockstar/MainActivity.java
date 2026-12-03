@@ -419,6 +419,7 @@ public final class MainActivity extends Activity {
         stripBg.setStroke(Math.max(1, dp(0.8f)), darkSurface ? 0x1AFFFFFF : 0x14000000);
         strip.setBackground(stripBg);
 
+        boolean useStacked = chipActive && spec.stacked;
         TextClock previewClock = new TextClock(this);
         previewClock.setFormat24Hour(chipActive ? spec.format24 : spec.stockFormat24);
         previewClock.setFormat12Hour(chipActive ? spec.format12 : spec.stockFormat12);
@@ -429,7 +430,11 @@ public final class MainActivity extends Activity {
         previewClock.setTypeface(secFont(600));
         previewClock.setFontFeatureSettings("tnum");
         previewClock.setIncludeFontPadding(false);
-        previewClock.setSingleLine(true);
+        previewClock.setSingleLine(!useStacked);
+        if (useStacked) {
+            previewClock.setMaxLines(2);
+            previewClock.setLineSpacing(0f, 0.86f);
+        }
         previewClock.setEllipsize(null);
         previewClock.setRequestedFrameRate(
                 tickSeconds ? 1.0f : View.REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE);
@@ -466,6 +471,7 @@ public final class MainActivity extends Activity {
         boolean smallSec = SamsungClockPrefs.isSmallSecondsEnabled(this);
         boolean showDate = SamsungClockPrefs.isShowDateEnabled(this);
         int dateFmt = SamsungClockPrefs.getQuickStarDateFormat(this);
+        int datePos = SamsungClockPrefs.getDatePosition(this);
         boolean is24h = SamsungClockPrefs.is24Hour(this);
         int amPmStyle = SamsungClockPrefs.getAmPmStyle(this);
         boolean pad12h = SamsungClockPrefs.isLeadingZero12hEnabled(this);
@@ -524,6 +530,22 @@ public final class MainActivity extends Activity {
                                     showDateFormatDialog(locale, dateFmt);
                                 }
                             }));
+            card.addView(makeDivider());
+
+            String[] posLabels = {
+                "Right of time", "Left of time", "Below time (2 lines)", "Above time (2 lines)"
+            };
+            card.addView(
+                    makeValueRow(
+                            "Date position",
+                            posLabels[datePos],
+                            true,
+                            v ->
+                                    showChoiceDialog(
+                                            "Date position",
+                                            posLabels,
+                                            datePos,
+                                            which -> SamsungClockPrefs.setDatePosition(this, which))));
             card.addView(makeDivider());
         }
 

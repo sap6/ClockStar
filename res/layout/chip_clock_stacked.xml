@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content"
+    android:layout_height="22dp"
+    android:clipChildren="false"
+    android:clipToPadding="false">
+
+    <TextClock
+        android:id="@+id/status_bar_seconds_clock"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:minHeight="20dp"
+        android:layout_gravity="center_vertical|start"
+        android:layout_marginStart="-5dp"
+        android:layout_marginEnd="-5dp"
+        android:gravity="center_vertical|start"
+        android:singleLine="false"
+        android:maxLines="2"
+        android:lineSpacingMultiplier="0.86"
+        android:ellipsize="none"
+        android:includeFontPadding="false"
+        android:format24Hour="HH:mm:ss"
+        android:format12Hour="h:mm:ss"
+        android:textSize="12dp"
+        android:fontFamily="sec"
+        android:textFontWeight="600"
+        android:fontFeatureSettings="tnum"
+        android:textColor="#EDFFFFFF" />
+</FrameLayout>

@@ -212,7 +212,9 @@ public final class ClockChipManager {
         int padLeftPx = isRtl ? padEndPx : padStartPx;
         int padRightPx = isRtl ? padStartPx : padEndPx;
 
-        RemoteViews chipRv = new RemoteViews(appCtx.getPackageName(), R.layout.chip_clock_seamless);
+        int chipLayout =
+                spec.stacked ? R.layout.chip_clock_stacked : R.layout.chip_clock_seamless;
+        RemoteViews chipRv = new RemoteViews(appCtx.getPackageName(), chipLayout);
         // setMinWidth gives OngoingChipLayoutResolver the exact detached width without writing
         // static text that would flash during Now Bar reapply().
         chipRv.setInt(

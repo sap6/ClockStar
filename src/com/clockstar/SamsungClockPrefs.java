@@ -33,6 +33,7 @@ public final class SamsungClockPrefs {
     public static final String KEY_SMALL_SECONDS = "small_seconds";
     public static final String KEY_SMALL_AMPM = "small_ampm";
     public static final String KEY_LEADING_ZERO_12H = "leading_zero_12h";
+    public static final String KEY_DATE_POSITION = "date_position";
     public static final String KEY_TEXT_SIZE_DP = "clock_text_size_dp";
     public static final String KEY_START_OFFSET_DP = "start_offset_dp";
     public static final String KEY_END_OFFSET_DP = "end_offset_dp";
@@ -43,6 +44,11 @@ public final class SamsungClockPrefs {
     public static final int AMPM_HIDDEN = 0;
     public static final int AMPM_NORMAL = 1;
     public static final int AMPM_SMALL = 2;
+
+    public static final int DATE_POS_AFTER = 0;
+    public static final int DATE_POS_BEFORE = 1;
+    public static final int DATE_POS_BELOW = 2;
+    public static final int DATE_POS_ABOVE = 3;
 
     public static final float DEFAULT_TEXT_SIZE_DP = 15.0f;
     public static final float MIN_TEXT_SIZE_DP = 10.0f;
@@ -82,6 +88,7 @@ public final class SamsungClockPrefs {
         public final String cardTime12;
         public final String cardDatePattern;
         public final String peekDateTitle;
+        public final boolean stacked;
         public final float textSizeDp;
         public final int minTextWidthPx;
         public final int textColor;
@@ -99,6 +106,7 @@ public final class SamsungClockPrefs {
                 String cardTime12,
                 String cardDatePattern,
                 String peekDateTitle,
+                boolean stacked,
                 float textSizeDp,
                 int minTextWidthPx,
                 int textColor,
@@ -114,6 +122,7 @@ public final class SamsungClockPrefs {
             this.cardTime12 = cardTime12;
             this.cardDatePattern = cardDatePattern;
             this.peekDateTitle = peekDateTitle;
+            this.stacked = stacked;
             this.textSizeDp = textSizeDp;
             this.minTextWidthPx = minTextWidthPx;
             this.textColor = textColor;
@@ -585,6 +594,24 @@ public final class SamsungClockPrefs {
     private static CharSequence applyTimeSubSpans(
             String pattern, boolean smallSeconds, boolean smallAmPm) {
         if (!smallSeconds && !smallAmPm) return pattern;
+        if (smallAmPm) {
+            StringBuilder norm = new StringBuilder(pattern.length() + 1);
+            boolean q = false;
+            for (int i = 0; i < pattern.length(); i++) {
+                char ch = pattern.charAt(i);
+                norm.append(ch);
+                if (ch == '\'') {
+                    q = !q;
+                } else if (!q
+                        && ch == 'a'
+                        && i + 1 < pattern.length()
+                        && pattern.charAt(i + 1) != 'a'
+                        && Character.isLetter(pattern.charAt(i + 1))) {
+                    norm.append('\u200b');
+                }
+            }
+            pattern = norm.toString();
+        }
         SpannableStringBuilder ssb = new SpannableStringBuilder(pattern);
         boolean inQuote = false;
         int len = pattern.length();
@@ -596,7 +623,8 @@ public final class SamsungClockPrefs {
                 int start = i;
                 while (i + 1 < len && pattern.charAt(i + 1) == 's') i++;
                 int end = i + 1;
-                if (start > 0 && (pattern.charAt(start - 1) == ':' || pattern.charAt(start - 1) == '.')) {
+                if (start > 0
+                        && (pattern.charAt(start - 1) == ':' || pattern.charAt(start - 1) == '.')) {
                     start--;
                 }
                 ssb.setSpan(
@@ -648,10 +676,65 @@ public final class SamsungClockPrefs {
                 .toString();
     }
 
+    public static int getDatePosition(Context context) {
+        int pos = ClockChipManager.getPrefs(context).getInt(KEY_DATE_POSITION, DATE_POS_AFTER);
+        return (pos >= DATE_POS_AFTER && pos <= DATE_POS_ABOVE) ? pos : DATE_POS_AFTER;
+    }
+
+    public static void setDatePosition(Context context, int pos) {
+        int clamped = (pos >= DATE_POS_AFTER && pos <= DATE_POS_ABOVE) ? pos : DATE_POS_AFTER;
+        ClockChipManager.getPrefs(context).edit().putInt(KEY_DATE_POSITION, clamped).apply();
+    }
+
     private static String combineTimeAndDatePattern(
             String timePattern, String datePattern, String sep, boolean isRtl) {
         if (datePattern.isEmpty()) return timePattern;
         return isRtl ? (datePattern + sep + timePattern) : (timePattern + sep + datePattern);
+    }
+
+    private static SpannableStringBuilder concatSpanned(CharSequence... parts) {
+        StringBuilder plain = new StringBuilder();
+        for (CharSequence p : parts) plain.append(p);
+        SpannableStringBuilder out = new SpannableStringBuilder(plain.toString());
+        int offset = 0;
+        for (CharSequence p : parts) {
+            if (p instanceof Spanned sp) {
+                Object[] spans = sp.getSpans(0, sp.length(), Object.class);
+                for (Object span : spans) {
+                    out.setSpan(
+                            span,
+                            offset + sp.getSpanStart(span),
+                            offset + sp.getSpanEnd(span),
+                            sp.getSpanFlags(span));
+                }
+            }
+            offset += p.length();
+        }
+        return out;
+    }
+
+    private static CharSequence combineStyledTimeAndDate(
+            CharSequence styledTime,
+            String datePattern,
+            int datePos,
+            String inlineSep,
+            boolean isRtl) {
+        if (datePattern.isEmpty()) return styledTime;
+        if (datePos == DATE_POS_BELOW || datePos == DATE_POS_ABOVE) {
+            SpannableStringBuilder scaledDate = new SpannableStringBuilder(datePattern);
+            scaledDate.setSpan(
+                    new RelativeSizeSpan(0.76f),
+                    0,
+                    scaledDate.length(),
+                    Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+            return datePos == DATE_POS_BELOW
+                    ? concatSpanned(styledTime, "\n", scaledDate)
+                    : concatSpanned(scaledDate, "\n", styledTime);
+        }
+        boolean dateFirst = (datePos == DATE_POS_BEFORE) != isRtl;
+        return dateFirst
+                ? concatSpanned(datePattern, inlineSep, styledTime)
+                : concatSpanned(styledTime, inlineSep, datePattern);
     }
 
     public static ClockSpec buildClockSpec(Context context) {
@@ -668,6 +751,9 @@ public final class SamsungClockPrefs {
         boolean pad12h = isLeadingZero12hEnabled(context);
         boolean showDate = isShowDateEnabled(context);
         int dateFmt = getQuickStarDateFormat(context);
+        int datePos = showDate ? getDatePosition(context) : DATE_POS_AFTER;
+        boolean stacked =
+                showDate && (datePos == DATE_POS_BELOW || datePos == DATE_POS_ABOVE);
         int textColor = resolveTextColor(context);
         Date now = new Date();
 
@@ -688,21 +774,21 @@ public final class SamsungClockPrefs {
         float endMarginDp = Math.min(0f, rawEndDp);
         float padEndDp = Math.max(0f, rawEndDp);
 
+        CharSequence styled24 = applyTimeSubSpans(time24, smallSec, false);
+        CharSequence styled12 = applyTimeSubSpans(time12, smallSec, smallAmPm);
+
         String sep = "  ";
-        CharSequence fmt24 =
-                applyTimeSubSpans(
-                        combineTimeAndDatePattern(time24, datePattern, sep, isRtl),
-                        smallSec,
-                        smallAmPm);
-        CharSequence fmt12 =
-                applyTimeSubSpans(
-                        combineTimeAndDatePattern(time12, datePattern, sep, isRtl),
-                        smallSec,
-                        smallAmPm);
+        CharSequence fmt24 = combineStyledTimeAndDate(styled24, datePattern, datePos, sep, isRtl);
+        CharSequence fmt12 = combineStyledTimeAndDate(styled12, datePattern, datePos, sep, isRtl);
         CharSequence sampleText = DateFormat.format(is24h ? fmt24 : fmt12, now);
 
         float density = context.getResources().getDisplayMetrics().density;
-        float textSizeDp = getTextSizeDp(context);
+        float baseSizeDp = getTextSizeDp(context);
+        float textSizeDp =
+                stacked
+                        ? Math.max(9.0f, Math.round(baseSizeDp * 0.78f * 10f) / 10f)
+                        : baseSizeDp;
+        float minFloorDp = stacked ? 8.5f : MIN_TEXT_SIZE_DP;
         float measuredPx = measureTextPx(context, sampleText, textSizeDp);
         float extraDp =
                 CUSTOM_CHIP_SIDE_PAD_TOTAL_DP
@@ -713,26 +799,17 @@ public final class SamsungClockPrefs {
         float maxTextWidthDp = Math.max(64.0f, MAX_USABLE_CHIP_DP - extraDp);
         float measuredDp = (measuredPx / density) + 2.0f;
         if (measuredDp > maxTextWidthDp) {
-            if (showDate) {
+            if (showDate && !stacked) {
                 sep = " ";
-                fmt24 =
-                        applyTimeSubSpans(
-                                combineTimeAndDatePattern(time24, datePattern, sep, isRtl),
-                                smallSec,
-                                smallAmPm);
-                fmt12 =
-                        applyTimeSubSpans(
-                                combineTimeAndDatePattern(time12, datePattern, sep, isRtl),
-                                smallSec,
-                                smallAmPm);
+                fmt24 = combineStyledTimeAndDate(styled24, datePattern, datePos, sep, isRtl);
+                fmt12 = combineStyledTimeAndDate(styled12, datePattern, datePos, sep, isRtl);
                 sampleText = DateFormat.format(is24h ? fmt24 : fmt12, now);
                 measuredPx = measureTextPx(context, sampleText, textSizeDp);
                 measuredDp = (measuredPx / density) + 2.0f;
             }
             if (measuredDp > maxTextWidthDp && measuredDp > 0f) {
                 float scaled = textSizeDp * (maxTextWidthDp / measuredDp);
-                textSizeDp =
-                        Math.max(MIN_TEXT_SIZE_DP, (float) (Math.floor(scaled * 10f) / 10f));
+                textSizeDp = Math.max(minFloorDp, (float) (Math.floor(scaled * 10f) / 10f));
                 measuredPx = measureTextPx(context, sampleText, textSizeDp);
             }
         }
@@ -746,6 +823,7 @@ public final class SamsungClockPrefs {
                 cardTime12,
                 cardDatePattern,
                 peekTitle,
+                stacked,
                 textSizeDp,
                 (int) Math.ceil(measuredPx),
                 textColor,
@@ -804,6 +882,8 @@ public final class SamsungClockPrefs {
                 + (isShowDateEnabled(context) ? 1 : 0)
                 + "|"
                 + getQuickStarDateFormat(context)
+                + "|"
+                + getDatePosition(context)
                 + "|"
                 + getAmPmStyle(context)
                 + "|"
