@@ -21,7 +21,6 @@
         <package android:name="com.samsung.android.calendar" />
         <package android:name="com.google.android.calendar" />
         <package android:name="moe.shizuku.privileged.api" />
-        <package android:name="com.samsung.android.qstuner" />
         <intent>
             <action android:name="android.intent.action.SHOW_ALARMS" />
         </intent>

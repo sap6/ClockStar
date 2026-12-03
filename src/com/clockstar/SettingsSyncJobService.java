@@ -6,6 +6,7 @@ import android.app.job.JobScheduler;
 import android.app.job.JobService;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.provider.Settings;
 
@@ -19,7 +20,9 @@ public final class SettingsSyncJobService extends JobService {
     private static final int MAX_CALL_SETTLE_RETRIES = 6;
     private static final long PERIODIC_INTERVAL_MS = 24L * 60L * 60L * 1000L;
     private static final long PERIODIC_FLEX_MS = 2L * 60L * 60L * 1000L;
-
+    private static final int[] ALL_JOBS = {
+        JOB_CONTENT_SYNC, JOB_PERIODIC_RENEW, JOB_BOOT_REVERIFY, JOB_12H_WIDTH_TICK, JOB_CALL_SETTLE
+    };
     private static final Uri[] WATCHED_URIS = {
         Settings.Secure.getUriFor("icon_blacklist"),
         Settings.Global.getUriFor("quickstar_indicator_clock_date_format"),
@@ -39,24 +42,26 @@ public final class SettingsSyncJobService extends JobService {
             cancelAll(app);
             return false;
         }
-
-        if (params.getJobId() == JOB_CONTENT_SYNC && ClockChipManager.isStateSynced(app)) {
-            scheduleContentSync(app);
-            if (SamsungClockPrefs.isOnlyAudioCallModeTearDown(app)) {
-                scheduleCallSettleIfUnderLimit(app, 650L);
+        if (params.getJobId() == JOB_CONTENT_SYNC) {
+            int callState = SamsungClockPrefs.readCallState(app);
+            if (ClockChipManager.isStateSynced(app, callState != SamsungClockPrefs.CALL_NONE)) {
+                JobScheduler js = app.getSystemService(JobScheduler.class);
+                if (js != null) {
+                    scheduleContentSync(app, js);
+                    scheduleClockBoundary(app, js);
+                }
+                if (callState == SamsungClockPrefs.CALL_AUDIO_ONLY) {
+                    scheduleCallSettleIfUnderLimit(app, 650L);
+                }
+                return false;
             }
-            scheduleClockBoundaryIfNeeded(app);
-            return false;
         }
-
-        ClockChipManager.apply(
-                app,
-                () -> {
-                    try {
-                        jobFinished(params, false);
-                    } catch (Throwable ignored) {
-                    }
-                });
+        ClockChipManager.apply(app, () -> {
+            try {
+                jobFinished(params, false);
+            } catch (Throwable ignored) {
+            }
+        });
         return true;
     }
 
@@ -64,109 +69,86 @@ public final class SettingsSyncJobService extends JobService {
     public boolean onStopJob(JobParameters params) {
         Context app = getApplicationContext();
         if (params.getJobId() == JOB_CONTENT_SYNC && ClockChipManager.isEnabled(app)) {
-            scheduleContentSync(app);
+            JobScheduler js = app.getSystemService(JobScheduler.class);
+            if (js != null) scheduleContentSync(app, js);
         }
         return false;
     }
 
-    public static void scheduleAll(Context context) {
-        if (!ClockChipManager.isEnabled(context)) {
-            cancelAll(context);
+    public static void scheduleAll(Context c) {
+        JobScheduler js = c.getSystemService(JobScheduler.class);
+        if (js == null) return;
+        if (!ClockChipManager.isEnabled(c)) {
+            cancelAll(js);
             return;
         }
-        scheduleContentSync(context);
-        schedulePeriodicRenewIfNeeded(context);
-        scheduleClockBoundaryIfNeeded(context);
+        scheduleContentSync(c, js);
+        if (js.getPendingJob(JOB_PERIODIC_RENEW) == null) {
+            js.schedule(jobBuilder(c, JOB_PERIODIC_RENEW)
+                    .setPeriodic(PERIODIC_INTERVAL_MS, PERIODIC_FLEX_MS)
+                    .setPersisted(true)
+                    .build());
+        }
+        scheduleClockBoundary(c, js);
     }
 
-    public static void scheduleBootReverify(Context context) {
-        scheduleDelayed(context, JOB_BOOT_REVERIFY, 3500L, 5500L);
+    public static void scheduleBootReverify(Context c) {
+        scheduleDelayed(c, JOB_BOOT_REVERIFY, 3500L, 5500L);
     }
 
-    public static void scheduleContentSync(Context context) {
-        JobScheduler js = context.getSystemService(JobScheduler.class);
-        if (js == null) return;
-        JobInfo.Builder b = jobBuilder(context, JOB_CONTENT_SYNC);
-        int flag = JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS;
+    private static void scheduleContentSync(Context c, JobScheduler js) {
+        JobInfo.Builder b = jobBuilder(c, JOB_CONTENT_SYNC);
         for (Uri uri : WATCHED_URIS) {
-            b.addTriggerContentUri(new JobInfo.TriggerContentUri(uri, flag));
+            b.addTriggerContentUri(new JobInfo.TriggerContentUri(
+                    uri, JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS));
         }
         js.schedule(b.setTriggerContentUpdateDelay(40L).setTriggerContentMaxDelay(150L).build());
     }
 
-    private static void schedulePeriodicRenewIfNeeded(Context context) {
-        JobScheduler js = context.getSystemService(JobScheduler.class);
-        if (js == null || js.getPendingJob(JOB_PERIODIC_RENEW) != null) return;
-        js.schedule(
-                jobBuilder(context, JOB_PERIODIC_RENEW)
-                        .setPeriodic(PERIODIC_INTERVAL_MS, PERIODIC_FLEX_MS)
-                        .setPersisted(true)
-                        .build());
+    private static void scheduleClockBoundary(Context c, JobScheduler js) {
+        long delayMs = SamsungClockPrefs.computeMillisUntilNextClockBoundary(SamsungClockPrefs.is24Hour(c));
+        scheduleDelayed(c, js, JOB_12H_WIDTH_TICK, delayMs, delayMs + 2500L);
     }
 
-    public static void scheduleClockBoundaryIfNeeded(Context context) {
-        JobScheduler js = context.getSystemService(JobScheduler.class);
-        if (js == null) return;
-        if (!ClockChipManager.isEnabled(context)) {
-            js.cancel(JOB_12H_WIDTH_TICK);
-            return;
+    public static void resetCallSettleRetries(Context c) {
+        SharedPreferences p = ClockChipManager.getPrefs(c);
+        if (p.getInt(SamsungClockPrefs.KEY_CALL_SETTLE_RETRIES, 0) != 0) {
+            p.edit().putInt(SamsungClockPrefs.KEY_CALL_SETTLE_RETRIES, 0).apply();
         }
-        long delayMs =
-                SamsungClockPrefs.computeMillisUntilNextClockBoundary(
-                        SamsungClockPrefs.is24Hour(context));
-        scheduleDelayed(context, JOB_12H_WIDTH_TICK, delayMs, delayMs + 2500L);
     }
 
-    public static void resetCallSettleRetries(Context context) {
-        ClockChipManager.getPrefs(context)
-                .edit()
-                .putInt(SamsungClockPrefs.KEY_CALL_SETTLE_RETRIES, 0)
-                .apply();
-    }
-
-    public static void scheduleCallSettleIfUnderLimit(Context context, long delayMs) {
-        int retries =
-                ClockChipManager.getPrefs(context)
-                        .getInt(SamsungClockPrefs.KEY_CALL_SETTLE_RETRIES, 0);
+    public static void scheduleCallSettleIfUnderLimit(Context c, long delayMs) {
+        SharedPreferences p = ClockChipManager.getPrefs(c);
+        int retries = p.getInt(SamsungClockPrefs.KEY_CALL_SETTLE_RETRIES, 0);
         if (retries >= MAX_CALL_SETTLE_RETRIES) return;
-        ClockChipManager.getPrefs(context)
-                .edit()
-                .putInt(SamsungClockPrefs.KEY_CALL_SETTLE_RETRIES, retries + 1)
-                .apply();
-        scheduleDelayed(context, JOB_CALL_SETTLE, delayMs, delayMs + 750L);
+        p.edit().putInt(SamsungClockPrefs.KEY_CALL_SETTLE_RETRIES, retries + 1).apply();
+        scheduleDelayed(c, JOB_CALL_SETTLE, delayMs, delayMs + 750L);
     }
 
-    public static void cancelCallSettleCheck(Context context) {
-        JobScheduler js = context.getSystemService(JobScheduler.class);
-        if (js != null) js.cancel(JOB_CALL_SETTLE);
+    public static void cancelCallSettleCheck(Context c) {
+        JobScheduler js = c.getSystemService(JobScheduler.class);
+        if (js != null && js.getPendingJob(JOB_CALL_SETTLE) != null) js.cancel(JOB_CALL_SETTLE);
     }
 
-    public static void cancelAll(Context context) {
-        JobScheduler js = context.getSystemService(JobScheduler.class);
-        if (js == null) return;
-        for (int id :
-                new int[] {
-                    JOB_CONTENT_SYNC,
-                    JOB_PERIODIC_RENEW,
-                    JOB_BOOT_REVERIFY,
-                    JOB_12H_WIDTH_TICK,
-                    JOB_CALL_SETTLE
-                }) {
-            js.cancel(id);
-        }
+    public static void cancelAll(Context c) {
+        JobScheduler js = c.getSystemService(JobScheduler.class);
+        if (js != null) cancelAll(js);
     }
 
-    private static void scheduleDelayed(Context context, int jobId, long minMs, long maxMs) {
-        JobScheduler js = context.getSystemService(JobScheduler.class);
-        if (js == null) return;
-        js.schedule(
-                jobBuilder(context, jobId)
-                        .setMinimumLatency(minMs)
-                        .setOverrideDeadline(maxMs)
-                        .build());
+    private static void cancelAll(JobScheduler js) {
+        for (int id : ALL_JOBS) js.cancel(id);
     }
 
-    private static JobInfo.Builder jobBuilder(Context context, int jobId) {
-        return new JobInfo.Builder(jobId, new ComponentName(context, SettingsSyncJobService.class));
+    private static void scheduleDelayed(Context c, int jobId, long minMs, long maxMs) {
+        JobScheduler js = c.getSystemService(JobScheduler.class);
+        if (js != null) scheduleDelayed(c, js, jobId, minMs, maxMs);
+    }
+
+    private static void scheduleDelayed(Context c, JobScheduler js, int jobId, long minMs, long maxMs) {
+        js.schedule(jobBuilder(c, jobId).setMinimumLatency(minMs).setOverrideDeadline(maxMs).build());
+    }
+
+    private static JobInfo.Builder jobBuilder(Context c, int jobId) {
+        return new JobInfo.Builder(jobId, new ComponentName(c, SettingsSyncJobService.class));
     }
 }

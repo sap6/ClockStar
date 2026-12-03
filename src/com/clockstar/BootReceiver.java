@@ -18,7 +18,9 @@ public final class BootReceiver extends BroadcastReceiver {
                 SettingsSyncJobService.resetCallSettleRetries(context);
                 SettingsSyncJobService.scheduleCallSettleIfUnderLimit(context, 500L);
             }
-            if (ClockChipManager.isStateSynced(context)) return;
+            if (ClockChipManager.isStateSynced(context, SamsungClockPrefs.isAnyCallActive(context))) {
+                return;
+            }
         } else if (Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action)
                 || Intent.ACTION_BOOT_COMPLETED.equals(action)
                 || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {

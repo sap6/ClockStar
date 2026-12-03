@@ -7,6 +7,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
@@ -17,7 +18,6 @@ import android.graphics.Insets;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
-import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.BatteryManager;
@@ -40,6 +40,7 @@ import android.widget.TextClock;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.util.Date;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.function.IntConsumer;
 import rikka.shizuku.Shizuku;
@@ -47,20 +48,18 @@ import rikka.shizuku.Shizuku;
 public final class MainActivity extends Activity {
     private static final int ACCENT_BLUE = 0xFF387AFF;
     private static final int DESTRUCTIVE_RED = 0xFFE53935;
+    private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
+    private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
 
     private static final String[] DATE_POS_LABELS = {
         "Right of time", "Left of time", "Below time (2 lines)", "Above time (2 lines)"
     };
     private static final String[] AMPM_LABELS = {"Hidden", "Normal", "Small"};
-    private static final String[] FONT_LABELS = {
-        "Default", "Regular", "Bold", "Monospace", "Serif"
-    };
+    private static final String[] FONT_LABELS = {"Default", "Regular", "Bold", "Monospace", "Serif"};
     private static final String[] COLOR_LABELS = {
         "Auto", "Dynamic accent", "White", "Blue", "Mint", "Amber", "Coral"
     };
-    private static final String[] PILL_LABELS = {
-        "None", "Subtle", "Dynamic accent", "Blue", "Dark"
-    };
+    private static final String[] PILL_LABELS = {"None", "Subtle", "Dynamic accent", "Blue", "Dark"};
     private static final String[] TAP_LABELS = {"Clock", "Calendar", "ClockStar settings"};
 
     private static final Uri[] OBSERVED_URIS = {
@@ -73,25 +72,20 @@ public final class MainActivity extends Activity {
         Settings.System.getUriFor("mic_mode_wificall")
     };
 
-    private interface GapSetter {
-        void set(float dpVal);
+    private interface FloatConsumer {
+        void accept(float dpVal);
     }
 
+    private float density;
     private boolean isDark;
-    private int bgPage;
-    private int bgCard;
-    private int bgChipIdle;
-    private int bgSwitchOnBar;
-    private int bgSwitchOffBar;
-    private int textPrimary;
-    private int textSecondary;
-    private int dividerColor;
+    private int bgPage, bgCard, bgChipIdle, bgSwitchOnBar, bgSwitchOffBar;
+    private int textPrimary, textSecondary, dividerColor;
+    private ColorStateList switchThumbTint, switchTrackTint;
     private LinearLayout contentColumn;
 
     private final Shizuku.OnRequestPermissionResultListener shizukuPermListener =
-            (requestCode, grantResult) -> {
-                if (requestCode == SetupCli.SHIZUKU_REQ_CODE
-                        && grantResult == PackageManager.PERMISSION_GRANTED) {
+            (req, res) -> {
+                if (req == SetupCli.SHIZUKU_REQ_CODE && res == PackageManager.PERMISSION_GRANTED) {
                     executeShizukuSetup();
                 } else {
                     runOnUiThread(this::refreshUi);
@@ -127,12 +121,9 @@ public final class MainActivity extends Activity {
     }
 
     @Override
-    public void onRequestPermissionsResult(
-            int requestCode, String[] permissions, int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == 100
-                && grantResults.length > 0
-                && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+    public void onRequestPermissionsResult(int req, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(req, perms, results);
+        if (req == 100 && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
             ClockChipManager.apply(this);
             refreshUi();
         }
@@ -141,6 +132,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        density = getResources().getDisplayMetrics().density;
         try {
             for (Uri uri : OBSERVED_URIS) {
                 getContentResolver().registerContentObserver(uri, false, settingsObserver);
@@ -182,6 +174,7 @@ public final class MainActivity extends Activity {
     }
 
     private void resolveThemePalette() {
+        density = getResources().getDisplayMetrics().density;
         isDark = computeIsNightUi();
         bgPage = isDark ? 0xFF000000 : 0xFFF2F2F7;
         bgCard = isDark ? 0xFF17171A : 0xFFFCFCFE;
@@ -191,6 +184,9 @@ public final class MainActivity extends Activity {
         textPrimary = isDark ? 0xFFFAFAFC : 0xFF121216;
         textSecondary = isDark ? 0xFF90909A : 0xFF666672;
         dividerColor = isDark ? 0x1FFFFFFF : 0x14000000;
+        int[][] states = {{android.R.attr.state_checked}, {-android.R.attr.state_checked}};
+        switchThumbTint = new ColorStateList(states, new int[] {Color.WHITE, 0xFFEEEEF2});
+        switchTrackTint = new ColorStateList(states, new int[] {ACCENT_BLUE, isDark ? 0xFF3A3B42 : 0xFFC6C7D0});
     }
 
     @SuppressWarnings("deprecation")
@@ -200,9 +196,8 @@ public final class MainActivity extends Activity {
         getWindow().setNavigationBarColor(bgPage);
         WindowInsetsController wic = getWindow().getInsetsController();
         if (wic != null) {
-            int lightFlags =
-                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            int lightFlags = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             wic.setSystemBarsAppearance(isDark ? 0 : lightFlags, lightFlags);
         }
 
@@ -211,55 +206,44 @@ public final class MainActivity extends Activity {
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
 
-        FrameLayout outerWrapper = new FrameLayout(this);
-        outerWrapper.setPadding(dp(16), dp(28), dp(16), dp(28));
-        scroll.setOnApplyWindowInsetsListener(
-                (v, insets) -> {
-                    Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
-                    outerWrapper.setPadding(
-                            dp(16) + bars.left,
-                            dp(20) + bars.top,
-                            dp(16) + bars.right,
-                            dp(28) + bars.bottom);
-                    return insets;
-                });
+        FrameLayout outer = new FrameLayout(this);
+        outer.setPadding(dp(16), dp(28), dp(16), dp(28));
+        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+            Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+            outer.setPadding(dp(16) + bars.left, dp(20) + bars.top, dp(16) + bars.right, dp(28) + bars.bottom);
+            return insets;
+        });
 
         contentColumn = new LinearLayout(this);
         contentColumn.setOrientation(LinearLayout.VERTICAL);
-
-        int colWidth =
-                getResources().getConfiguration().screenWidthDp > 640
-                        ? dp(600)
-                        : ViewGroup.LayoutParams.MATCH_PARENT;
-        FrameLayout.LayoutParams colLp =
-                new FrameLayout.LayoutParams(colWidth, ViewGroup.LayoutParams.WRAP_CONTENT);
+        int colW = getResources().getConfiguration().screenWidthDp > 640 ? dp(600) : MATCH;
+        FrameLayout.LayoutParams colLp = new FrameLayout.LayoutParams(colW, WRAP);
         colLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        outerWrapper.addView(contentColumn, colLp);
-        scroll.addView(
-                outerWrapper,
-                new ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        outer.addView(contentColumn, colLp);
+        scroll.addView(outer, new ViewGroup.LayoutParams(MATCH, WRAP));
         setContentView(scroll);
     }
 
     private void refreshUi() {
         if (contentColumn == null) return;
         contentColumn.removeAllViews();
-        boolean enabled = ClockChipManager.isEnabled(this);
+
+        SharedPreferences p = ClockChipManager.getPrefs(this);
+        LinkedHashSet<String> tokens = SamsungClockPrefs.readBlacklistTokens(getContentResolver());
+        boolean darkSurface = SamsungClockPrefs.isSystemDarkTheme(this);
+        boolean enabled = p.getInt(ClockChipManager.KEY_MODE, 1) != 0;
 
         TextView title = makeLabel("ClockStar", 30f, textPrimary, 700);
         title.setPadding(dp(8), dp(12), dp(8), dp(16));
         contentColumn.addView(title);
 
-        if (!SetupCli.isFullSetupComplete(this)) {
-            addCardWithMargin(buildSetupCard(), 16);
-        }
-        addCardWithMargin(buildMasterSwitchBar(enabled), 12);
-        addCardWithMargin(buildStatusBarPreviewCard(enabled), 16);
-        addCardWithMargin(buildClockDateCard(enabled), 14);
-        addCardWithMargin(buildAppearanceCard(enabled), 14);
-        addCardWithMargin(buildActionCard(), 14);
-        addCardWithMargin(buildUninstallCard(), 8);
+        if (!SetupCli.isFullSetupComplete(this)) addCard(buildSetupCard(), 16);
+        addCard(buildMasterSwitchBar(enabled), 12);
+        addCard(buildStatusBarPreviewCard(enabled, p, tokens, darkSurface), 16);
+        addCard(buildClockDateCard(enabled, p, tokens), 14);
+        addCard(buildAppearanceCard(enabled, p), 14);
+        addCard(buildActionCard(p), 14);
+        addCard(buildUninstallCard(), 8);
     }
 
     private View buildSetupCard() {
@@ -272,12 +256,9 @@ public final class MainActivity extends Activity {
         card.setPadding(dp(20), dp(18), dp(20), dp(18));
         card.addView(makeLabel("One-time setup required", 16.5f, textPrimary, 600));
 
-        TextView body =
-                makeLabel(
-                        "Grant status bar and lock screen visibility permissions once via Shizuku or ADB. Survives reboots and updates.",
-                        13f,
-                        textSecondary,
-                        400);
+        TextView body = makeLabel(
+                "Grant status bar and lock screen visibility permissions once via Shizuku or ADB. Survives reboots and updates.",
+                13f, textSecondary, 400);
         body.setPadding(0, dp(4), 0, dp(12));
         card.addView(body);
 
@@ -285,60 +266,37 @@ public final class MainActivity extends Activity {
         card.addView(makeChecklistRow(hasSecret, "Hide Lock Screen Now Bar card"));
         if (!hasNotif) card.addView(makeChecklistRow(false, "Notification permission"));
 
-        TextView shizukuBtn =
-                makePillButton(
-                        shizukuUp
-                                ? "Grant with Shizuku"
-                                : "Grant with Shizuku (Start Shizuku first)",
-                        ACCENT_BLUE,
-                        Color.WHITE);
-        shizukuBtn.setAlpha(shizukuUp ? 1.0f : 0.65f);
+        TextView shizukuBtn = makePillButton(
+                shizukuUp ? "Grant with Shizuku" : "Grant with Shizuku (Start Shizuku first)",
+                ACCENT_BLUE, Color.WHITE);
+        shizukuBtn.setAlpha(shizukuUp ? 1f : 0.65f);
         shizukuBtn.setOnClickListener(v -> onShizukuGrantClicked());
-        LinearLayout.LayoutParams sLp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams sLp = lp(MATCH, WRAP);
         sLp.topMargin = dp(12);
         sLp.bottomMargin = dp(8);
         card.addView(shizukuBtn, sLp);
 
         TextView adbBtn = makePillButton("Copy 1-line ADB setup command", bgChipIdle, textPrimary);
-        adbBtn.setOnClickListener(
-                v -> {
-                    ClipboardManager cm = getSystemService(ClipboardManager.class);
-                    if (cm != null) {
-                        cm.setPrimaryClip(ClipData.newPlainText("ADB Setup", SetupCli.ADB_SETUP_CMD));
-                        Toast.makeText(
-                                        this,
-                                        "ADB setup command copied to clipboard",
-                                        Toast.LENGTH_SHORT)
-                                .show();
-                    }
-                });
-        card.addView(
-                adbBtn,
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        adbBtn.setOnClickListener(v -> {
+            ClipboardManager cm = getSystemService(ClipboardManager.class);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("ADB Setup", SetupCli.ADB_SETUP_CMD));
+                Toast.makeText(this, "ADB setup command copied to clipboard", Toast.LENGTH_SHORT).show();
+            }
+        });
+        card.addView(adbBtn, lp(MATCH, WRAP));
         return card;
     }
 
     private View makeChecklistRow(boolean ok, String label) {
-        TextView tv =
-                makeLabel(
-                        (ok ? "✓  " : "•  ") + label,
-                        13f,
-                        ok ? 0xFF34C759 : textSecondary,
-                        500);
+        TextView tv = makeLabel((ok ? "✓  " : "•  ") + label, 13f, ok ? 0xFF34C759 : textSecondary, 500);
         tv.setPadding(0, dp(2), 0, dp(2));
         return tv;
     }
 
     private void onShizukuGrantClicked() {
         if (!SetupCli.isShizukuAvailable()) {
-            Toast.makeText(
-                            this,
-                            "Shizuku service is not running. Start Shizuku or use the ADB command.",
-                            Toast.LENGTH_LONG)
-                    .show();
+            Toast.makeText(this, "Shizuku service is not running. Start Shizuku or use the ADB command.", Toast.LENGTH_LONG).show();
             return;
         }
         if (!SetupCli.hasShizukuPermission()) {
@@ -350,31 +308,22 @@ public final class MainActivity extends Activity {
 
     private void executeShizukuSetup() {
         Context appCtx = getApplicationContext();
-        new Thread(
-                        () -> {
-                            try {
-                                boolean ok = SetupCli.runShizukuSetup(appCtx);
-                                postUiToast(
-                                        ok ? "Setup complete!" : "Permissions applied",
-                                        Toast.LENGTH_SHORT,
-                                        true);
-                            } catch (Exception e) {
-                                postUiToast(
-                                        "Shizuku setup error: " + e.getMessage(),
-                                        Toast.LENGTH_LONG,
-                                        false);
-                            }
-                        })
-                .start();
+        new Thread(() -> {
+            try {
+                boolean ok = SetupCli.runShizukuSetup(appCtx);
+                postUiToast(ok ? "Setup complete!" : "Permissions applied", Toast.LENGTH_SHORT, true);
+            } catch (Exception e) {
+                postUiToast("Shizuku setup error: " + e.getMessage(), Toast.LENGTH_LONG, false);
+            }
+        }).start();
     }
 
     private void postUiToast(String msg, int duration, boolean refresh) {
-        runOnUiThread(
-                () -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    Toast.makeText(this, msg, duration).show();
-                    if (refresh) refreshUi();
-                });
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            Toast.makeText(this, msg, duration).show();
+            if (refresh) refreshUi();
+        });
     }
 
     private View buildMasterSwitchBar(boolean enabled) {
@@ -382,80 +331,61 @@ public final class MainActivity extends Activity {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(22), dp(15), dp(18), dp(15));
-
-        bar.addView(
-                makeLabel(enabled ? "On" : "Off", 17.5f, textPrimary, 600),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
+        bar.addView(makeLabel(enabled ? "On" : "Off", 17.5f, textPrimary, 600), lpWeight());
         Switch sw = makeStyledSwitch(enabled);
         sw.setClickable(false);
         bar.addView(sw);
-
-        bar.setOnClickListener(
-                v -> {
-                    ClockChipManager.setEnabledAndApply(this, !enabled);
-                    refreshUi();
-                });
+        bar.setOnClickListener(v -> {
+            ClockChipManager.setEnabledAndApply(this, !enabled);
+            refreshUi();
+        });
         return bar;
     }
 
-    private View buildStatusBarPreviewCard(boolean enabled) {
-        SamsungClockPrefs.ClockSpec spec = SamsungClockPrefs.buildClockSpec(this);
-        boolean darkSurface = SamsungClockPrefs.isSystemDarkTheme(this);
+    private View buildStatusBarPreviewCard(
+            boolean enabled, SharedPreferences p, LinkedHashSet<String> tokens, boolean darkSurface) {
+        SamsungClockPrefs.ClockSpec spec = SamsungClockPrefs.buildClockSpec(this, p, tokens, darkSurface);
         boolean chipActive = enabled && !SamsungClockPrefs.isAnyCallActive(this);
-        boolean tickSeconds = chipActive && SamsungClockPrefs.isShowSecondsEnabled(this);
+        boolean tickSeconds = chipActive && SamsungClockPrefs.getBool(p, SamsungClockPrefs.KEY_SHOW_SECONDS, true);
 
         LinearLayout strip = new LinearLayout(this);
         strip.setOrientation(LinearLayout.HORIZONTAL);
         strip.setGravity(Gravity.CENTER_VERTICAL);
         strip.setPadding(dp(18), dp(10), dp(18), dp(10));
-        strip.setBackground(
-                makeStrokeDrawable(
-                        darkSurface ? 0xFF131418 : 0xFFE9ECF2,
-                        19f,
-                        darkSurface ? 0x1AFFFFFF : 0x14000000));
+        strip.setBackground(makeStrokeDrawable(
+                darkSurface ? 0xFF131418 : 0xFFE9ECF2, 19f, darkSurface ? 0x1AFFFFFF : 0x14000000));
 
-        boolean useStacked = chipActive && spec.stacked;
-        int stockColor =
-                darkSurface
-                        ? SamsungClockPrefs.STATUS_BAR_LIGHT_TEXT
-                        : SamsungClockPrefs.STATUS_BAR_DARK_TEXT;
+        boolean useStacked = chipActive && spec.stacked();
+        int stockColor = darkSurface ? SamsungClockPrefs.STATUS_BAR_LIGHT_TEXT : SamsungClockPrefs.STATUS_BAR_DARK_TEXT;
 
-        TextClock previewClock = new TextClock(this);
-        previewClock.setFormat24Hour(chipActive ? spec.format24 : spec.stockFormat24);
-        previewClock.setFormat12Hour(chipActive ? spec.format12 : spec.stockFormat12);
-        previewClock.setTextSize(
-                TypedValue.COMPLEX_UNIT_DIP,
-                chipActive ? spec.textSizeDp : SamsungClockPrefs.DEFAULT_TEXT_SIZE_DP);
-        previewClock.setTextColor(chipActive ? spec.textColor : stockColor);
-        previewClock.setTypeface(secFont(600));
-        previewClock.setFontFeatureSettings("tnum");
-        previewClock.setIncludeFontPadding(false);
-        previewClock.setSingleLine(!useStacked);
+        TextClock clock = new TextClock(this);
+        clock.setFormat24Hour(chipActive ? spec.format24() : spec.stockFormat24());
+        clock.setFormat12Hour(chipActive ? spec.format12() : spec.stockFormat12());
+        clock.setTextSize(TypedValue.COMPLEX_UNIT_DIP, chipActive ? spec.textSizeDp() : SamsungClockPrefs.DEFAULT_TEXT_SIZE_DP);
+        clock.setTextColor(chipActive ? spec.textColor() : stockColor);
+        clock.setTypeface(SamsungClockPrefs.secFont(600));
+        clock.setFontFeatureSettings("tnum");
+        clock.setIncludeFontPadding(false);
+        clock.setSingleLine(!useStacked);
         if (useStacked) {
-            previewClock.setMaxLines(2);
-            previewClock.setLineSpacing(0f, 0.86f);
+            clock.setMaxLines(2);
+            clock.setLineSpacing(0f, 0.86f);
         }
-        previewClock.setEllipsize(null);
-        previewClock.setRequestedFrameRate(
-                tickSeconds ? 1.0f : View.REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE);
+        clock.setEllipsize(null);
+        clock.setRequestedFrameRate(tickSeconds ? 1.0f : View.REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE);
 
-        LinearLayout.LayoutParams clockLp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        if (chipActive && spec.chipBgColor != 0) {
-            previewClock.setBackground(makeStrokeDrawable(spec.chipBgColor, 99f, 0));
-            int pStart = dp(Math.max(2f, 5f + SamsungClockPrefs.getLeftGapDp(this)));
-            int pEnd = dp(Math.max(2f, 5f + SamsungClockPrefs.getRightGapDp(this)));
-            previewClock.setPaddingRelative(pStart, dp(2), pEnd, dp(2));
+        LinearLayout.LayoutParams clockLp = lp(WRAP, WRAP);
+        float leftGap = SamsungClockPrefs.getDp(p, SamsungClockPrefs.KEY_START_OFFSET_DP, 0f, SamsungClockPrefs.MIN_GAP_DP, SamsungClockPrefs.MAX_GAP_DP);
+        float rightGap = SamsungClockPrefs.getDp(p, SamsungClockPrefs.KEY_END_OFFSET_DP, 0f, SamsungClockPrefs.MIN_GAP_DP, SamsungClockPrefs.MAX_GAP_DP);
+        if (chipActive && spec.chipBgColor() != 0) {
+            clock.setBackground(makeStrokeDrawable(spec.chipBgColor(), 99f, 0));
+            clock.setPaddingRelative(dp(Math.max(2f, 5f + leftGap)), dp(2), dp(Math.max(2f, 5f + rightGap)), dp(2));
         } else if (chipActive) {
-            clockLp.setMarginStart(dp(SamsungClockPrefs.getLeftGapDp(this)));
+            clockLp.setMarginStart(dp(leftGap));
         }
-        strip.addView(previewClock, clockLp);
+        strip.addView(clock, clockLp);
         strip.addView(new View(this), new LinearLayout.LayoutParams(0, dp(1), 1f));
-        strip.addView(
-                new StatusBarIconsView(this, darkSurface, readBatteryPercent()),
-                new LinearLayout.LayoutParams(dp(64), dp(17)));
+        strip.addView(new StatusBarIconsView(this, darkSurface, readBatteryPercent()), lp(dp(64), dp(17)));
         return strip;
     }
 
@@ -471,199 +401,103 @@ public final class MainActivity extends Activity {
         return 85;
     }
 
-    private View buildClockDateCard(boolean enabled) {
+    private View buildClockDateCard(boolean enabled, SharedPreferences p, LinkedHashSet<String> tokens) {
         LinearLayout card = makeRoundedCard(bgCard, 26);
-        boolean showSec = SamsungClockPrefs.isShowSecondsEnabled(this);
-        boolean smallSec = SamsungClockPrefs.isSmallSecondsEnabled(this);
-        boolean showDate = SamsungClockPrefs.isShowDateEnabled(this);
+        boolean showSec = SamsungClockPrefs.getBool(p, SamsungClockPrefs.KEY_SHOW_SECONDS, true);
+        boolean smallSec = SamsungClockPrefs.getBool(p, SamsungClockPrefs.KEY_SMALL_SECONDS, false);
+        boolean showDate = SamsungClockPrefs.isShowDateEnabled(this, p, tokens);
         int dateFmt = SamsungClockPrefs.getQuickStarDateFormat(this);
-        int datePos = SamsungClockPrefs.getDatePosition(this);
+        int datePos = SamsungClockPrefs.getInt(p, SamsungClockPrefs.KEY_DATE_POSITION, SamsungClockPrefs.DATE_POS_AFTER, SamsungClockPrefs.DATE_POS_ABOVE);
         boolean is24h = SamsungClockPrefs.is24Hour(this);
-        int amPmStyle = SamsungClockPrefs.getAmPmStyle(this);
-        boolean pad12h = SamsungClockPrefs.isLeadingZero12hEnabled(this);
-        Locale locale = SamsungClockPrefs.activeLocale(this);
+        int amPmStyle = SamsungClockPrefs.getAmPmStyle(p, tokens);
+        boolean pad12h = SamsungClockPrefs.getBool(p, SamsungClockPrefs.KEY_LEADING_ZERO_12H, false);
 
-        card.addView(
-                makeSwitchRow(
-                        "Show seconds",
-                        showSec,
-                        v -> applyChange(() -> SamsungClockPrefs.setShowSecondsEnabled(this, !showSec))));
-        card.addView(makeDivider());
-
+        addRow(card, makeSwitchRow("Show seconds", showSec,
+                v -> applyChange(() -> SamsungClockPrefs.setBool(this, SamsungClockPrefs.KEY_SHOW_SECONDS, !showSec))));
         if (showSec) {
-            card.addView(
-                    makeSwitchRow(
-                            "Smaller seconds",
-                            smallSec,
-                            v ->
-                                    applyChange(
-                                            () ->
-                                                    SamsungClockPrefs.setSmallSecondsEnabled(
-                                                            this, !smallSec))));
-            card.addView(makeDivider());
+            addRow(card, makeSwitchRow("Smaller seconds", smallSec,
+                    v -> applyChange(() -> SamsungClockPrefs.setBool(this, SamsungClockPrefs.KEY_SMALL_SECONDS, !smallSec))));
         }
-
-        card.addView(
-                makeSwitchRow(
-                        "Show date",
-                        showDate,
-                        v -> {
-                            if (ensureWritePermissionOrWarn()) {
-                                applyChange(
-                                        () -> SamsungClockPrefs.setShowDateEnabled(this, !showDate));
-                            }
-                        }));
-        card.addView(makeDivider());
-
+        addRow(card, makeSwitchRow("Show date", showDate, v -> {
+            if (ensureWritePermissionOrWarn()) {
+                applyChange(() -> SamsungClockPrefs.setShowDateEnabled(this, !showDate));
+            }
+        }));
         if (showDate) {
+            Locale locale = SamsungClockPrefs.activeLocale(this);
             Date now = new Date();
             String[] fmtLabels = new String[6];
-            for (int i = 0; i < 6; i++) {
-                fmtLabels[i] = SamsungClockPrefs.formatDatePreview(locale, i, now);
-            }
-            card.addView(
-                    makeValueRow(
-                            "Date format",
-                            fmtLabels[dateFmt],
-                            v -> {
-                                if (ensureWritePermissionOrWarn()) {
-                                    showChoiceDialog(
-                                            "Date format",
-                                            fmtLabels,
-                                            dateFmt,
-                                            w -> SamsungClockPrefs.setQuickStarDateFormat(this, w));
-                                }
-                            }));
-            card.addView(makeDivider());
-            card.addView(
-                    makeChoiceRow(
-                            "Date position",
-                            DATE_POS_LABELS,
-                            datePos,
-                            w -> SamsungClockPrefs.setDatePosition(this, w)));
-            card.addView(makeDivider());
+            for (int i = 0; i < 6; i++) fmtLabels[i] = SamsungClockPrefs.formatDatePreview(locale, i, now);
+            addRow(card, makeValueRow("Date format", fmtLabels[dateFmt], v -> {
+                if (ensureWritePermissionOrWarn()) {
+                    showChoiceDialog("Date format", fmtLabels, dateFmt,
+                            w -> SamsungClockPrefs.setQuickStarDateFormat(this, w));
+                }
+            }));
+            addRow(card, makeChoiceRow("Date position", DATE_POS_LABELS, datePos,
+                    w -> SamsungClockPrefs.setInt(this, SamsungClockPrefs.KEY_DATE_POSITION, w, SamsungClockPrefs.DATE_POS_ABOVE)));
         }
-
         if (!is24h) {
-            card.addView(
-                    makeValueRow(
-                            "AM/PM",
-                            AMPM_LABELS[amPmStyle],
-                            v -> {
-                                if (ensureWritePermissionOrWarn()) {
-                                    showChoiceDialog(
-                                            "AM/PM",
-                                            AMPM_LABELS,
-                                            amPmStyle,
-                                            w -> SamsungClockPrefs.setAmPmStyle(this, w));
-                                }
-                            }));
-            card.addView(makeDivider());
-            card.addView(
-                    makeSwitchRow(
-                            "Leading zero",
-                            pad12h,
-                            v ->
-                                    applyChange(
-                                            () ->
-                                                    SamsungClockPrefs.setLeadingZero12hEnabled(
-                                                            this, !pad12h))));
-            card.addView(makeDivider());
+            addRow(card, makeValueRow("AM/PM", AMPM_LABELS[amPmStyle], v -> {
+                if (ensureWritePermissionOrWarn()) {
+                    showChoiceDialog("AM/PM", AMPM_LABELS, amPmStyle,
+                            w -> SamsungClockPrefs.setAmPmStyle(this, w));
+                }
+            }));
+            addRow(card, makeSwitchRow("Leading zero", pad12h,
+                    v -> applyChange(() -> SamsungClockPrefs.setBool(this, SamsungClockPrefs.KEY_LEADING_ZERO_12H, !pad12h))));
         }
-
-        card.addView(
-                makeValueRow(
-                        "Time format",
-                        is24h ? "24-hour" : "12-hour",
-                        v -> {
-                            try {
-                                startActivity(new Intent(Settings.ACTION_DATE_SETTINGS));
-                            } catch (Exception ignored) {
-                            }
-                        }));
-        card.setAlpha(enabled ? 1.0f : 0.6f);
+        addRow(card, makeValueRow("Time format", is24h ? "24-hour" : "12-hour", v -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_DATE_SETTINGS));
+            } catch (Exception ignored) {
+            }
+        }));
+        card.setAlpha(enabled ? 1f : 0.6f);
         return card;
     }
 
-    private View buildAppearanceCard(boolean enabled) {
+    private View buildAppearanceCard(boolean enabled, SharedPreferences p) {
         LinearLayout card = makeRoundedCard(bgCard, 26);
-        float sizeDp = SamsungClockPrefs.getTextSizeDp(this);
-        float leftDp = SamsungClockPrefs.getLeftGapDp(this);
-        float rightDp = SamsungClockPrefs.getRightGapDp(this);
+        float sizeDp = SamsungClockPrefs.getDp(p, SamsungClockPrefs.KEY_TEXT_SIZE_DP, SamsungClockPrefs.DEFAULT_TEXT_SIZE_DP, SamsungClockPrefs.MIN_TEXT_SIZE_DP, SamsungClockPrefs.MAX_TEXT_SIZE_DP);
+        float leftDp = SamsungClockPrefs.getDp(p, SamsungClockPrefs.KEY_START_OFFSET_DP, 0f, SamsungClockPrefs.MIN_GAP_DP, SamsungClockPrefs.MAX_GAP_DP);
+        float rightDp = SamsungClockPrefs.getDp(p, SamsungClockPrefs.KEY_END_OFFSET_DP, 0f, SamsungClockPrefs.MIN_GAP_DP, SamsungClockPrefs.MAX_GAP_DP);
 
-        card.addView(
-                makeChoiceRow(
-                        "Font style",
-                        FONT_LABELS,
-                        SamsungClockPrefs.getFontStyle(this),
-                        w -> SamsungClockPrefs.setFontStyle(this, w)));
-        card.addView(makeDivider());
-        card.addView(
-                makeChoiceRow(
-                        "Text color",
-                        COLOR_LABELS,
-                        SamsungClockPrefs.getTextColorMode(this),
-                        w -> SamsungClockPrefs.setTextColorMode(this, w)));
-        card.addView(makeDivider());
-        card.addView(
-                makeChoiceRow(
-                        "Background pill",
-                        PILL_LABELS,
-                        SamsungClockPrefs.getPillStyle(this),
-                        w -> SamsungClockPrefs.setPillStyle(this, w)));
-        card.addView(makeDivider());
-        card.addView(
-                makeStepperRow(
-                        "Text size",
-                        formatDpNum(sizeDp) + " dp",
-                        sizeDp,
-                        SamsungClockPrefs.DEFAULT_TEXT_SIZE_DP,
-                        SamsungClockPrefs.MIN_TEXT_SIZE_DP,
-                        SamsungClockPrefs.MAX_TEXT_SIZE_DP,
-                        v -> SamsungClockPrefs.setTextSizeDp(this, v)));
-        card.addView(makeDivider());
-        card.addView(
-                makeStepperRow(
-                        "Left gap",
-                        formatSignedGapDp(leftDp),
-                        leftDp,
-                        0.0f,
-                        SamsungClockPrefs.MIN_GAP_DP,
-                        SamsungClockPrefs.MAX_GAP_DP,
-                        v -> SamsungClockPrefs.setLeftGapDp(this, v)));
-        card.addView(makeDivider());
-        card.addView(
-                makeStepperRow(
-                        "Right gap",
-                        formatSignedGapDp(rightDp),
-                        rightDp,
-                        0.0f,
-                        SamsungClockPrefs.MIN_GAP_DP,
-                        SamsungClockPrefs.MAX_GAP_DP,
-                        v -> SamsungClockPrefs.setRightGapDp(this, v)));
-        card.setAlpha(enabled ? 1.0f : 0.6f);
+        addRow(card, makeChoiceRow("Font style", FONT_LABELS,
+                SamsungClockPrefs.getInt(p, SamsungClockPrefs.KEY_FONT_STYLE, SamsungClockPrefs.FONT_DEFAULT, SamsungClockPrefs.FONT_SERIF),
+                w -> SamsungClockPrefs.setInt(this, SamsungClockPrefs.KEY_FONT_STYLE, w, SamsungClockPrefs.FONT_SERIF)));
+        addRow(card, makeChoiceRow("Text color", COLOR_LABELS,
+                SamsungClockPrefs.getInt(p, SamsungClockPrefs.KEY_TEXT_COLOR_MODE, SamsungClockPrefs.COLOR_AUTO, SamsungClockPrefs.COLOR_CORAL),
+                w -> SamsungClockPrefs.setInt(this, SamsungClockPrefs.KEY_TEXT_COLOR_MODE, w, SamsungClockPrefs.COLOR_CORAL)));
+        addRow(card, makeChoiceRow("Background pill", PILL_LABELS,
+                SamsungClockPrefs.getInt(p, SamsungClockPrefs.KEY_PILL_STYLE, SamsungClockPrefs.PILL_NONE, SamsungClockPrefs.PILL_DARK),
+                w -> SamsungClockPrefs.setInt(this, SamsungClockPrefs.KEY_PILL_STYLE, w, SamsungClockPrefs.PILL_DARK)));
+        addRow(card, makeStepperRow("Text size", formatDpNum(sizeDp) + " dp", sizeDp,
+                SamsungClockPrefs.DEFAULT_TEXT_SIZE_DP, SamsungClockPrefs.MIN_TEXT_SIZE_DP, SamsungClockPrefs.MAX_TEXT_SIZE_DP,
+                v -> SamsungClockPrefs.setDp(this, SamsungClockPrefs.KEY_TEXT_SIZE_DP, v,
+                        SamsungClockPrefs.DEFAULT_TEXT_SIZE_DP, SamsungClockPrefs.MIN_TEXT_SIZE_DP, SamsungClockPrefs.MAX_TEXT_SIZE_DP)));
+        addRow(card, makeStepperRow("Left gap", formatSignedGapDp(leftDp), leftDp,
+                0f, SamsungClockPrefs.MIN_GAP_DP, SamsungClockPrefs.MAX_GAP_DP,
+                v -> SamsungClockPrefs.setDp(this, SamsungClockPrefs.KEY_START_OFFSET_DP, v,
+                        0f, SamsungClockPrefs.MIN_GAP_DP, SamsungClockPrefs.MAX_GAP_DP)));
+        addRow(card, makeStepperRow("Right gap", formatSignedGapDp(rightDp), rightDp,
+                0f, SamsungClockPrefs.MIN_GAP_DP, SamsungClockPrefs.MAX_GAP_DP,
+                v -> SamsungClockPrefs.setDp(this, SamsungClockPrefs.KEY_END_OFFSET_DP, v,
+                        0f, SamsungClockPrefs.MIN_GAP_DP, SamsungClockPrefs.MAX_GAP_DP)));
+        card.setAlpha(enabled ? 1f : 0.6f);
         return card;
     }
 
-    private View buildActionCard() {
+    private View buildActionCard(SharedPreferences p) {
         LinearLayout card = makeRoundedCard(bgCard, 26);
         boolean showIcon = SamsungClockPrefs.isLauncherIconEnabled(this);
-
-        card.addView(
-                makeChoiceRow(
-                        "Tap action",
-                        TAP_LABELS,
-                        SamsungClockPrefs.getTapAction(this),
-                        w -> SamsungClockPrefs.setTapAction(this, w)));
-        card.addView(makeDivider());
-        card.addView(
-                makeSwitchRow(
-                        "Show app on Home screen",
-                        showIcon,
-                        v -> {
-                            SamsungClockPrefs.setLauncherIconEnabled(this, !showIcon);
-                            refreshUi();
-                        }));
+        addRow(card, makeChoiceRow("Tap action", TAP_LABELS,
+                SamsungClockPrefs.getInt(p, SamsungClockPrefs.KEY_TAP_ACTION, SamsungClockPrefs.TAP_ACTION_CLOCK, SamsungClockPrefs.TAP_ACTION_SETTINGS),
+                w -> SamsungClockPrefs.setInt(this, SamsungClockPrefs.KEY_TAP_ACTION, w, SamsungClockPrefs.TAP_ACTION_SETTINGS)));
+        addRow(card, makeSwitchRow("Show app on Home screen", showIcon, v -> {
+            SamsungClockPrefs.setLauncherIconEnabled(this, !showIcon);
+            refreshUi();
+        }));
         return card;
     }
 
@@ -672,21 +506,19 @@ public final class MainActivity extends Activity {
         TextView btn = makeLabel("Uninstall", 15.5f, DESTRUCTIVE_RED, 600);
         btn.setGravity(Gravity.CENTER);
         btn.setPadding(dp(20), dp(16), dp(20), dp(16));
-        btn.setOnClickListener(
-                v -> {
-                    ClockChipManager.restoreStockAndPrepareUninstall(this);
-                    refreshUi();
-                    Uri pkgUri = Uri.parse("package:" + getPackageName());
-                    try {
-                        startActivity(new Intent(Intent.ACTION_DELETE, pkgUri));
-                    } catch (Exception ignored) {
-                        try {
-                            startActivity(
-                                     new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri));
-                        } catch (Exception ignored2) {
-                        }
-                    }
-                });
+        btn.setOnClickListener(v -> {
+            ClockChipManager.restoreStockAndPrepareUninstall(this);
+            refreshUi();
+            Uri pkgUri = Uri.parse("package:" + getPackageName());
+            try {
+                startActivity(new Intent(Intent.ACTION_DELETE, pkgUri));
+            } catch (Exception ignored) {
+                try {
+                    startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri));
+                } catch (Exception ignored2) {
+                }
+            }
+        });
         card.addView(btn);
         return card;
     }
@@ -697,39 +529,45 @@ public final class MainActivity extends Activity {
         refreshUi();
     }
 
-    private void showChoiceDialog(
-            String title, String[] labels, int currentIdx, IntConsumer onSelected) {
+    private void showChoiceDialog(String title, String[] labels, int cur, IntConsumer onSelected) {
         new AlertDialog.Builder(this)
                 .setTitle(title)
-                .setSingleChoiceItems(
-                        labels,
-                        currentIdx,
-                        (dialog, which) -> {
-                            applyChange(() -> onSelected.accept(which));
-                            dialog.dismiss();
-                        })
+                .setSingleChoiceItems(labels, cur, (d, which) -> {
+                    applyChange(() -> onSelected.accept(which));
+                    d.dismiss();
+                })
                 .setNegativeButton("Cancel", null)
                 .show();
     }
 
     private boolean ensureWritePermissionOrWarn() {
         if (SamsungClockPrefs.hasWriteSecureSettings(this)) return true;
-        Toast.makeText(
-                        this,
-                        "Complete the one-time Shizuku or ADB setup above first.",
-                        Toast.LENGTH_SHORT)
-                .show();
+        Toast.makeText(this, "Complete the one-time Shizuku or ADB setup above first.", Toast.LENGTH_SHORT).show();
         return false;
     }
 
-    private View makeSwitchRow(String titleText, boolean checked, View.OnClickListener onClick) {
+    private void addRow(LinearLayout card, View row) {
+        if (card.getChildCount() > 0) {
+            View line = new View(this);
+            line.setBackgroundColor(dividerColor);
+            LinearLayout.LayoutParams dLp = lp(MATCH, Math.max(1, dp(0.7f)));
+            dLp.setMargins(dp(20), 0, dp(20), 0);
+            card.addView(line, dLp);
+        }
+        card.addView(row);
+    }
+
+    private LinearLayout makeRow(int padEndDp, int padVertDp, String titleText) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(20), dp(15), dp(18), dp(15));
-        row.addView(
-                makeLabel(titleText, 16f, textPrimary, 500),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.setPadding(dp(20), dp(padVertDp), dp(padEndDp), dp(padVertDp));
+        row.addView(makeLabel(titleText, 16f, textPrimary, 500), lpWeight());
+        return row;
+    }
+
+    private View makeSwitchRow(String title, boolean checked, View.OnClickListener onClick) {
+        LinearLayout row = makeRow(18, 15, title);
         Switch sw = makeStyledSwitch(checked);
         sw.setClickable(false);
         row.addView(sw);
@@ -737,79 +575,45 @@ public final class MainActivity extends Activity {
         return row;
     }
 
-    private View makeChoiceRow(
-            String title, String[] labels, int currentIdx, IntConsumer onSelected) {
-        return makeValueRow(
-                title,
-                labels[currentIdx],
-                v -> showChoiceDialog(title, labels, currentIdx, onSelected));
+    private View makeChoiceRow(String title, String[] labels, int cur, IntConsumer onSelected) {
+        return makeValueRow(title, labels[cur], v -> showChoiceDialog(title, labels, cur, onSelected));
     }
 
-    private View makeValueRow(
-            String titleText, String valueText, View.OnClickListener onClick) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(20), dp(15), dp(20), dp(15));
-        row.addView(
-                makeLabel(titleText, 16f, textPrimary, 500),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(makeLabel(valueText, 14f, ACCENT_BLUE, 500));
+    private View makeValueRow(String title, String value, View.OnClickListener onClick) {
+        LinearLayout row = makeRow(20, 15, title);
+        row.addView(makeLabel(value, 14f, ACCENT_BLUE, 500));
         row.setOnClickListener(onClick);
         return row;
     }
 
     private View makeStepperRow(
-            String titleText,
-            String valueText,
-            float curDp,
-            float defaultDp,
-            float minDp,
-            float maxDp,
-            GapSetter setter) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(20), dp(11), dp(16), dp(11));
-        row.addView(
-                makeLabel(titleText, 16f, textPrimary, 500),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        boolean modified = Math.abs(curDp - defaultDp) >= 0.01f;
-        TextView val = makeLabel(valueText, 13.5f, modified ? ACCENT_BLUE : textSecondary, 500);
+            String title, String value, float cur, float def, float min, float max, FloatConsumer setter) {
+        LinearLayout row = makeRow(16, 11, title);
+        boolean modified = Math.abs(cur - def) >= 0.01f;
+        TextView val = makeLabel(value, 13.5f, modified ? ACCENT_BLUE : textSecondary, 500);
         val.setFontFeatureSettings("tnum");
         val.setPadding(dp(8), dp(6), dp(10), dp(6));
-        if (modified) val.setOnClickListener(v -> applyChange(() -> setter.set(defaultDp)));
+        if (modified) val.setOnClickListener(v -> applyChange(() -> setter.accept(def)));
         row.addView(val);
 
-        LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        LinearLayout.LayoutParams mLp = lp(dp(34), dp(34));
         mLp.setMarginEnd(dp(6));
-        row.addView(
-                makeStepButton(
-                        "−",
-                        curDp > minDp + 0.01f,
-                        () -> applyChange(() -> setter.set(curDp - 0.5f))),
-                mLp);
-        row.addView(
-                makeStepButton(
-                        "+",
-                        curDp < maxDp - 0.01f,
-                        () -> applyChange(() -> setter.set(curDp + 0.5f))),
-                new LinearLayout.LayoutParams(dp(34), dp(34)));
+        row.addView(makeStepButton("−", cur > min + 0.01f, () -> applyChange(() -> setter.accept(cur - 0.5f))), mLp);
+        row.addView(makeStepButton("+", cur < max - 0.01f, () -> applyChange(() -> setter.accept(cur + 0.5f))), lp(dp(34), dp(34)));
         return row;
     }
 
     private TextView makeStepButton(String symbol, boolean enabledBtn, Runnable onClick) {
         TextView btn = makeLabel(symbol, 18f, textPrimary, 600);
         btn.setGravity(Gravity.CENTER);
-        btn.setAlpha(enabledBtn ? 1.0f : 0.35f);
+        btn.setAlpha(enabledBtn ? 1f : 0.35f);
         btn.setBackground(makeStrokeDrawable(bgChipIdle, 17f, 0));
         if (enabledBtn) btn.setOnClickListener(v -> onClick.run());
         return btn;
     }
 
     private static String formatDpNum(float v) {
-        return (Math.abs(v - Math.round(v)) < 0.01f)
+        return Math.abs(v - Math.round(v)) < 0.01f
                 ? String.valueOf(Math.round(v))
                 : String.format(Locale.US, "%.1f", v);
     }
@@ -832,27 +636,22 @@ public final class MainActivity extends Activity {
         tv.setText(text);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         tv.setTextColor(color);
-        if (weight > 400) tv.setTypeface(secFont(weight));
+        if (weight > 400) tv.setTypeface(SamsungClockPrefs.secFont(weight));
         return tv;
     }
 
     private Switch makeStyledSwitch(boolean checked) {
         Switch sw = new Switch(this);
         sw.setChecked(checked);
-        int[][] states = {{android.R.attr.state_checked}, {-android.R.attr.state_checked}};
-        sw.setThumbTintList(new ColorStateList(states, new int[] {Color.WHITE, 0xFFEEEEF2}));
-        sw.setTrackTintList(
-                new ColorStateList(
-                        states, new int[] {ACCENT_BLUE, isDark ? 0xFF3A3B42 : 0xFFC6C7D0}));
+        sw.setThumbTintList(switchThumbTint);
+        sw.setTrackTintList(switchTrackTint);
         return sw;
     }
 
-    private void addCardWithMargin(View card, int bottomMarginDp) {
-        LinearLayout.LayoutParams lp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(bottomMarginDp);
-        contentColumn.addView(card, lp);
+    private void addCard(View card, int bottomMarginDp) {
+        LinearLayout.LayoutParams params = lp(MATCH, WRAP);
+        params.bottomMargin = dp(bottomMarginDp);
+        contentColumn.addView(card, params);
     }
 
     private LinearLayout makeRoundedCard(int color, float radiusDp) {
@@ -862,41 +661,37 @@ public final class MainActivity extends Activity {
         return box;
     }
 
-    private GradientDrawable makeStrokeDrawable(int fillColor, float radiusDp, int strokeColor) {
+    private GradientDrawable makeStrokeDrawable(int fill, float radiusDp, int stroke) {
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(fillColor);
+        bg.setColor(fill);
         bg.setCornerRadius(dp(radiusDp));
-        if (strokeColor != 0) bg.setStroke(Math.max(1, dp(0.8f)), strokeColor);
+        if (stroke != 0) bg.setStroke(Math.max(1, dp(0.8f)), stroke);
         return bg;
     }
 
-    private View makeDivider() {
-        LinearLayout wrap = new LinearLayout(this);
-        wrap.setPadding(dp(20), 0, dp(20), 0);
-        View line = new View(this);
-        line.setBackgroundColor(dividerColor);
-        wrap.addView(
-                line,
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.7f))));
-        return wrap;
+    private static LinearLayout.LayoutParams lp(int w, int h) {
+        return new LinearLayout.LayoutParams(w, h);
     }
 
-    private Typeface secFont(int weight) {
-        return SamsungClockPrefs.secFont(weight);
+    private static LinearLayout.LayoutParams lpWeight() {
+        return new LinearLayout.LayoutParams(0, WRAP, 1f);
     }
 
     private int dp(float v) {
-        return Math.round(v * getResources().getDisplayMetrics().density);
+        return Math.round(v * density);
     }
 
     private float dpF(float v) {
-        return v * getResources().getDisplayMetrics().density;
+        return v * density;
     }
 
     private final class StatusBarIconsView extends View {
         private final boolean lightIcons;
         private final int batteryPct;
+        private final String pctStr;
+        private final float textOffsetY;
+        private final float[] barHeights;
+        private final float[] wifiRadii;
         private final Paint shapePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint arcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -907,15 +702,20 @@ public final class MainActivity extends Activity {
             super(ctx);
             this.lightIcons = lightIcons;
             this.batteryPct = Math.max(1, Math.min(100, batteryPct));
+            this.pctStr = String.valueOf(this.batteryPct);
+            this.barHeights = new float[] {dpF(3.6f), dpF(6.2f), dpF(8.8f), dpF(11.4f)};
+            this.wifiRadii = new float[] {dpF(3.9f), dpF(6.7f), dpF(9.5f)};
 
             arcPaint.setStyle(Paint.Style.STROKE);
             arcPaint.setStrokeCap(Paint.Cap.ROUND);
             arcPaint.setStrokeWidth(dpF(1.5f));
 
-            textPaint.setTypeface(secFont(700));
+            textPaint.setTypeface(SamsungClockPrefs.secFont(700));
             textPaint.setTextSize(dpF(10.8f));
             textPaint.setFontFeatureSettings("tnum");
             textPaint.setTextAlign(Paint.Align.CENTER);
+            Paint.FontMetrics fm = textPaint.getFontMetrics();
+            textOffsetY = -(fm.ascent + fm.descent) * 0.5f;
         }
 
         @Override
@@ -925,16 +725,15 @@ public final class MainActivity extends Activity {
             float cy = getHeight() * 0.5f;
             int iconColor = lightIcons ? 0xEDFFFFFF : 0xD91C1C1E;
 
-            float pillW = dpF(25.0f);
+            float pillW = dpF(25f);
             float pillH = dpF(13.6f);
             float pillLeft = w - pillW;
             float pillTop = cy - pillH * 0.5f;
             float pillBottom = pillTop + pillH;
-            float pillRadius = pillH * 0.5f;
 
             pillPath.reset();
             tmpRect.set(pillLeft, pillTop, w, pillBottom);
-            pillPath.addRoundRect(tmpRect, pillRadius, pillRadius, Path.Direction.CW);
+            pillPath.addRoundRect(tmpRect, pillH * 0.5f, pillH * 0.5f, Path.Direction.CW);
 
             shapePaint.setStyle(Paint.Style.FILL);
             shapePaint.setColor(lightIcons ? 0x6BFFFFFF : 0x451C1C1E);
@@ -947,28 +746,15 @@ public final class MainActivity extends Activity {
             canvas.drawRect(pillLeft, pillTop, fillRight, pillBottom, shapePaint);
             canvas.restore();
 
-            String pctStr = String.valueOf(batteryPct);
             float textX = pillLeft + pillW * 0.5f;
-            Paint.FontMetrics fm = textPaint.getFontMetrics();
-            float textY = cy - (fm.ascent + fm.descent) * 0.5f;
-
-            canvas.save();
-            canvas.clipRect(pillLeft, pillTop, fillRight, pillBottom);
-            textPaint.setColor(lightIcons ? 0xEE131418 : 0xF7FFFFFF);
-            canvas.drawText(pctStr, textX, textY, textPaint);
-            canvas.restore();
-
-            canvas.save();
-            canvas.clipRect(fillRight, pillTop, w, pillBottom);
-            textPaint.setColor(lightIcons ? 0xF2FFFFFF : 0xDD1C1C1E);
-            canvas.drawText(pctStr, textX, textY, textPaint);
-            canvas.restore();
+            float textY = cy + textOffsetY;
+            drawClippedPct(canvas, pillLeft, pillTop, fillRight, pillBottom, textX, textY, lightIcons ? 0xEE131418 : 0xF7FFFFFF);
+            drawClippedPct(canvas, fillRight, pillTop, w, pillBottom, textX, textY, lightIcons ? 0xF2FFFFFF : 0xDD1C1C1E);
 
             float sigRight = pillLeft - dpF(5.5f);
             float barW = dpF(1.9f);
             float barGap = dpF(1.5f);
             float baseY = cy + dpF(5.5f);
-            float[] barHeights = {dpF(3.6f), dpF(6.2f), dpF(8.8f), dpF(11.4f)};
             shapePaint.setColor(iconColor);
             for (int i = 0; i < 4; i++) {
                 float x1 = sigRight - (3 - i) * (barW + barGap);
@@ -976,15 +762,22 @@ public final class MainActivity extends Activity {
                 canvas.drawRoundRect(tmpRect, barW * 0.5f, barW * 0.5f, shapePaint);
             }
 
-            float sigLeft = sigRight - 4f * barW - 3f * barGap;
-            float wx = sigLeft - dpF(12.2f);
+            float wx = (sigRight - 4f * barW - 3f * barGap) - dpF(12.2f);
             float wy = baseY - dpF(0.6f);
             canvas.drawCircle(wx, wy - dpF(0.9f), dpF(1.25f), shapePaint);
             arcPaint.setColor(iconColor);
-            for (float r : new float[] {dpF(3.9f), dpF(6.7f), dpF(9.5f)}) {
+            for (float r : wifiRadii) {
                 tmpRect.set(wx - r, wy - r, wx + r, wy + r);
                 canvas.drawArc(tmpRect, 225f, 90f, false, arcPaint);
             }
+        }
+
+        private void drawClippedPct(Canvas c, float l, float t, float r, float b, float x, float y, int color) {
+            c.save();
+            c.clipRect(l, t, r, b);
+            textPaint.setColor(color);
+            c.drawText(pctStr, x, y, textPaint);
+            c.restore();
         }
     }
 }
