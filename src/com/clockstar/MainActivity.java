@@ -546,16 +546,37 @@ public final class MainActivity extends Activity {
 
     private View buildGapCard(boolean enabled) {
         LinearLayout card = makeRoundedCard(bgCard, 26);
+        float sizeDp = SamsungClockPrefs.getTextSizeDp(this);
+        float leftDp = SamsungClockPrefs.getLeftGapDp(this);
+        float rightDp = SamsungClockPrefs.getRightGapDp(this);
         card.addView(
-                makeGapStepperRow(
+                makeStepperRow(
+                        "Text size",
+                        formatSizeDp(sizeDp),
+                        sizeDp,
+                        SamsungClockPrefs.DEFAULT_TEXT_SIZE_DP,
+                        SamsungClockPrefs.MIN_TEXT_SIZE_DP,
+                        SamsungClockPrefs.MAX_TEXT_SIZE_DP,
+                        v -> SamsungClockPrefs.setTextSizeDp(this, v)));
+        card.addView(makeDivider());
+        card.addView(
+                makeStepperRow(
                         "Left gap",
-                        SamsungClockPrefs.getLeftGapDp(this),
+                        formatGapDp(leftDp),
+                        leftDp,
+                        0.0f,
+                        SamsungClockPrefs.MIN_GAP_DP,
+                        SamsungClockPrefs.MAX_GAP_DP,
                         v -> SamsungClockPrefs.setLeftGapDp(this, v)));
         card.addView(makeDivider());
         card.addView(
-                makeGapStepperRow(
+                makeStepperRow(
                         "Right gap",
-                        SamsungClockPrefs.getRightGapDp(this),
+                        formatGapDp(rightDp),
+                        rightDp,
+                        0.0f,
+                        SamsungClockPrefs.MIN_GAP_DP,
+                        SamsungClockPrefs.MAX_GAP_DP,
                         v -> SamsungClockPrefs.setRightGapDp(this, v)));
         card.setAlpha(enabled ? 1.0f : 0.6f);
         return card;
@@ -660,7 +681,14 @@ public final class MainActivity extends Activity {
         return row;
     }
 
-    private View makeGapStepperRow(String titleText, float gapDp, GapSetter setter) {
+    private View makeStepperRow(
+            String titleText,
+            String valueText,
+            float curDp,
+            float defaultDp,
+            float minDp,
+            float maxDp,
+            GapSetter setter) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -670,21 +698,24 @@ public final class MainActivity extends Activity {
                 makeLabel(titleText, 16f, textPrimary, 500),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        boolean nonZero = Math.abs(gapDp) >= 0.01f;
+        boolean modified = Math.abs(curDp - defaultDp) >= 0.01f;
         TextView val =
-                makeLabel(formatGapDp(gapDp), 13.5f, nonZero ? ACCENT_BLUE : textSecondary, 500);
+                makeLabel(valueText, 13.5f, modified ? ACCENT_BLUE : textSecondary, 500);
         val.setFontFeatureSettings("tnum");
         val.setPadding(dp(8), dp(6), dp(10), dp(6));
-        if (nonZero) {
-            val.setOnClickListener(v -> applyGapChange(setter, 0.0f));
+        if (modified) {
+            val.setOnClickListener(v -> applyGapChange(setter, defaultDp));
         }
         row.addView(val);
 
+        boolean canDec = curDp > minDp + 0.01f;
+        boolean canInc = curDp < maxDp - 0.01f;
         LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(dp(34), dp(34));
         mLp.setMarginEnd(dp(6));
-        row.addView(makeStepButton("−", v -> applyGapChange(setter, gapDp - 0.5f)), mLp);
         row.addView(
-                makeStepButton("+", v -> applyGapChange(setter, gapDp + 0.5f)),
+                makeStepButton("−", canDec, () -> applyGapChange(setter, curDp - 0.5f)), mLp);
+        row.addView(
+                makeStepButton("+", canInc, () -> applyGapChange(setter, curDp + 0.5f)),
                 new LinearLayout.LayoutParams(dp(34), dp(34)));
         return row;
     }
@@ -695,15 +726,26 @@ public final class MainActivity extends Activity {
         refreshUi();
     }
 
-    private TextView makeStepButton(String symbol, View.OnClickListener onClick) {
+    private TextView makeStepButton(String symbol, boolean enabledBtn, Runnable onClick) {
         TextView btn = makeLabel(symbol, 18f, textPrimary, 600);
         btn.setGravity(Gravity.CENTER);
+        btn.setAlpha(enabledBtn ? 1.0f : 0.35f);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(bgChipIdle);
         bg.setCornerRadius(dp(17));
         btn.setBackground(bg);
-        btn.setOnClickListener(onClick);
+        if (enabledBtn) {
+            btn.setOnClickListener(v -> onClick.run());
+        }
         return btn;
+    }
+
+    private static String formatSizeDp(float v) {
+        String num =
+                (Math.abs(v - Math.round(v)) < 0.01f)
+                        ? String.valueOf(Math.round(v))
+                        : String.format(Locale.US, "%.1f", v);
+        return num + " dp";
     }
 
     private static String formatGapDp(float v) {

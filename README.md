@@ -7,6 +7,7 @@
 ## Features
 
 - Show seconds on the status bar clock
+- Adjust clock text size
 - Adjust left and right clock spacing
 
 ## Setup

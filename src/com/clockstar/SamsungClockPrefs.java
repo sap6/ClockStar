@@ -25,11 +25,18 @@ import java.util.LinkedHashSet;
 import java.util.Locale;
 
 public final class SamsungClockPrefs {
+    public static final String KEY_TEXT_SIZE_DP = "clock_text_size_dp";
     public static final String KEY_START_OFFSET_DP = "start_offset_dp";
     public static final String KEY_END_OFFSET_DP = "end_offset_dp";
     public static final String KEY_LAST_SIGNATURE = "last_applied_sig";
     public static final String KEY_CALL_SETTLE_RETRIES = "call_settle_retries";
     public static final String LAUNCHER_ALIAS_CLASS = "com.clockstar.LauncherAlias";
+
+    public static final float DEFAULT_TEXT_SIZE_DP = 15.0f;
+    public static final float MIN_TEXT_SIZE_DP = 10.0f;
+    public static final float MAX_TEXT_SIZE_DP = 20.0f;
+    public static final float MIN_GAP_DP = -6.0f;
+    public static final float MAX_GAP_DP = 16.0f;
 
     private static final String KEY_ORIG_SNAPSHOT_TAKEN = "orig_snapshot_taken";
     private static final String KEY_ORIG_CLOCK_HIDDEN = "orig_clock_hidden";
@@ -203,6 +210,25 @@ public final class SamsungClockPrefs {
         return isSystemDarkTheme(context) ? STATUS_BAR_LIGHT_TEXT : STATUS_BAR_DARK_TEXT;
     }
 
+    public static float getTextSizeDp(Context context) {
+        return clampTextSizeDp(
+                ClockChipManager.getPrefs(context)
+                        .getFloat(KEY_TEXT_SIZE_DP, DEFAULT_TEXT_SIZE_DP));
+    }
+
+    public static void setTextSizeDp(Context context, float dpVal) {
+        ClockChipManager.getPrefs(context)
+                .edit()
+                .putFloat(KEY_TEXT_SIZE_DP, clampTextSizeDp(dpVal))
+                .apply();
+    }
+
+    private static float clampTextSizeDp(float v) {
+        if (Float.isNaN(v)) return DEFAULT_TEXT_SIZE_DP;
+        return Math.max(
+                MIN_TEXT_SIZE_DP, Math.min(MAX_TEXT_SIZE_DP, Math.round(v * 2.0f) / 2.0f));
+    }
+
     public static float getLeftGapDp(Context context) {
         return clampGapDp(
                 ClockChipManager.getPrefs(context).getFloat(KEY_START_OFFSET_DP, 0.0f));
@@ -228,7 +254,7 @@ public final class SamsungClockPrefs {
 
     private static float clampGapDp(float v) {
         if (Float.isNaN(v)) return 0.0f;
-        return Math.max(-6.0f, Math.min(16.0f, Math.round(v * 2.0f) / 2.0f));
+        return Math.max(MIN_GAP_DP, Math.min(MAX_GAP_DP, Math.round(v * 2.0f) / 2.0f));
     }
 
     private static LinkedHashSet<String> readBlacklistTokens(ContentResolver cr) {
@@ -559,29 +585,30 @@ public final class SamsungClockPrefs {
         String sampleText = DateFormat.format(is24h ? fmt24 : fmt12, now).toString();
 
         float density = context.getResources().getDisplayMetrics().density;
-        float textSizeDp = 15.0f;
+        float textSizeDp = getTextSizeDp(context);
         float measuredPx = measureTextPx(context, sampleText, textSizeDp);
-        if (showDate) {
-            float extraDp =
-                    CUSTOM_CHIP_SIDE_PAD_TOTAL_DP
-                            + padStartDp
-                            + padEndDp
-                            + startMarginDp
-                            + endMarginDp;
-            float maxTextWidthDp = Math.max(64.0f, MAX_USABLE_CHIP_DP - extraDp);
-            float measuredDp = (measuredPx / density) + 2.0f;
-            if (measuredDp > maxTextWidthDp) {
+        float extraDp =
+                CUSTOM_CHIP_SIDE_PAD_TOTAL_DP
+                        + padStartDp
+                        + padEndDp
+                        + startMarginDp
+                        + endMarginDp;
+        float maxTextWidthDp = Math.max(64.0f, MAX_USABLE_CHIP_DP - extraDp);
+        float measuredDp = (measuredPx / density) + 2.0f;
+        if (measuredDp > maxTextWidthDp) {
+            if (showDate) {
                 sep = " ";
                 fmt24 = combineTimeAndDatePattern(cardTime24, datePattern, sep, isRtl);
                 fmt12 = combineTimeAndDatePattern(time12, datePattern, sep, isRtl);
                 sampleText = DateFormat.format(is24h ? fmt24 : fmt12, now).toString();
                 measuredPx = measureTextPx(context, sampleText, textSizeDp);
                 measuredDp = (measuredPx / density) + 2.0f;
-                if (measuredDp > maxTextWidthDp && measuredDp > 0f) {
-                    float scaled = textSizeDp * (maxTextWidthDp / measuredDp);
-                    textSizeDp = Math.max(11.0f, (float) (Math.floor(scaled * 10f) / 10f));
-                    measuredPx = measureTextPx(context, sampleText, textSizeDp);
-                }
+            }
+            if (measuredDp > maxTextWidthDp && measuredDp > 0f) {
+                float scaled = textSizeDp * (maxTextWidthDp / measuredDp);
+                textSizeDp =
+                        Math.max(MIN_TEXT_SIZE_DP, (float) (Math.floor(scaled * 10f) / 10f));
+                measuredPx = measureTextPx(context, sampleText, textSizeDp);
             }
         }
 
@@ -650,6 +677,8 @@ public final class SamsungClockPrefs {
                 + (isShowAmPmEnabled(context) ? 1 : 0)
                 + "|"
                 + Integer.toHexString(resolveTextColor(context))
+                + "|"
+                + getTextSizeDp(context)
                 + "|"
                 + getLeftGapDp(context)
                 + "|"
