@@ -18,13 +18,6 @@ public final class ShellCmdReceiver extends BroadcastReceiver {
             return;
         }
         PendingResult pending = goAsync();
-        ClockChipManager.apply(
-                context,
-                () -> {
-                    try {
-                        pending.finish();
-                    } catch (Throwable ignored) {
-                    }
-                });
+        ClockChipManager.apply(context, () -> BootReceiver.finishSafely(pending));
     }
 }

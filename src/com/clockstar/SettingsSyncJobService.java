@@ -40,22 +40,13 @@ public final class SettingsSyncJobService extends JobService {
             return false;
         }
 
-        if (params.getJobId() == JOB_CONTENT_SYNC) {
-            boolean inCall = SamsungClockPrefs.isAnyCallActive(app);
-            String sig = SamsungClockPrefs.computeStateSignature(app);
-            String last =
-                    ClockChipManager.getPrefs(app)
-                            .getString(SamsungClockPrefs.KEY_LAST_SIGNATURE, "");
-            if (sig.equals(last)
-                    && SamsungClockPrefs.isSecureStateHealthy(app, inCall)
-                    && (inCall || ClockChipManager.isChipNotificationActive(app))) {
-                scheduleContentSync(app);
-                if (SamsungClockPrefs.isOnlyAudioCallModeTearDown(app)) {
-                    scheduleCallSettleIfUnderLimit(app, 650L);
-                }
-                scheduleClockBoundaryIfNeeded(app);
-                return false;
+        if (params.getJobId() == JOB_CONTENT_SYNC && ClockChipManager.isStateSynced(app)) {
+            scheduleContentSync(app);
+            if (SamsungClockPrefs.isOnlyAudioCallModeTearDown(app)) {
+                scheduleCallSettleIfUnderLimit(app, 650L);
             }
+            scheduleClockBoundaryIfNeeded(app);
+            return false;
         }
 
         ClockChipManager.apply(
@@ -89,13 +80,7 @@ public final class SettingsSyncJobService extends JobService {
     }
 
     public static void scheduleBootReverify(Context context) {
-        JobScheduler js = context.getSystemService(JobScheduler.class);
-        if (js == null) return;
-        js.schedule(
-                jobBuilder(context, JOB_BOOT_REVERIFY)
-                        .setMinimumLatency(3500L)
-                        .setOverrideDeadline(5500L)
-                        .build());
+        scheduleDelayed(context, JOB_BOOT_REVERIFY, 3500L, 5500L);
     }
 
     public static void scheduleContentSync(Context context) {
@@ -112,7 +97,6 @@ public final class SettingsSyncJobService extends JobService {
     private static void schedulePeriodicRenewIfNeeded(Context context) {
         JobScheduler js = context.getSystemService(JobScheduler.class);
         if (js == null || js.getPendingJob(JOB_PERIODIC_RENEW) != null) return;
-        // Renew every 24h before Android's PT72H promoted-ongoing timeout.
         js.schedule(
                 jobBuilder(context, JOB_PERIODIC_RENEW)
                         .setPeriodic(PERIODIC_INTERVAL_MS, PERIODIC_FLEX_MS)
@@ -130,11 +114,7 @@ public final class SettingsSyncJobService extends JobService {
         long delayMs =
                 SamsungClockPrefs.computeMillisUntilNextClockBoundary(
                         SamsungClockPrefs.is24Hour(context));
-        js.schedule(
-                jobBuilder(context, JOB_12H_WIDTH_TICK)
-                        .setMinimumLatency(delayMs)
-                        .setOverrideDeadline(delayMs + 2500L)
-                        .build());
+        scheduleDelayed(context, JOB_12H_WIDTH_TICK, delayMs, delayMs + 2500L);
     }
 
     public static void resetCallSettleRetries(Context context) {
@@ -153,13 +133,7 @@ public final class SettingsSyncJobService extends JobService {
                 .edit()
                 .putInt(SamsungClockPrefs.KEY_CALL_SETTLE_RETRIES, retries + 1)
                 .apply();
-        JobScheduler js = context.getSystemService(JobScheduler.class);
-        if (js == null) return;
-        js.schedule(
-                jobBuilder(context, JOB_CALL_SETTLE)
-                        .setMinimumLatency(delayMs)
-                        .setOverrideDeadline(delayMs + 750L)
-                        .build());
+        scheduleDelayed(context, JOB_CALL_SETTLE, delayMs, delayMs + 750L);
     }
 
     public static void cancelCallSettleCheck(Context context) {
@@ -180,6 +154,16 @@ public final class SettingsSyncJobService extends JobService {
                 }) {
             js.cancel(id);
         }
+    }
+
+    private static void scheduleDelayed(Context context, int jobId, long minMs, long maxMs) {
+        JobScheduler js = context.getSystemService(JobScheduler.class);
+        if (js == null) return;
+        js.schedule(
+                jobBuilder(context, jobId)
+                        .setMinimumLatency(minMs)
+                        .setOverrideDeadline(maxMs)
+                        .build());
     }
 
     private static JobInfo.Builder jobBuilder(Context context, int jobId) {

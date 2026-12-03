@@ -10,8 +10,7 @@ public final class BootReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         if (intent == null) return;
         String action = intent.getAction();
-        if (!isRecognizedAction(action)) return;
-        if (!ClockChipManager.isEnabled(context)) return;
+        if (!isRecognizedAction(action) || !ClockChipManager.isEnabled(context)) return;
 
         if (TelephonyManager.ACTION_PHONE_STATE_CHANGED.equals(action)) {
             if (TelephonyManager.EXTRA_STATE_IDLE.equals(
@@ -19,16 +18,7 @@ public final class BootReceiver extends BroadcastReceiver {
                 SettingsSyncJobService.resetCallSettleRetries(context);
                 SettingsSyncJobService.scheduleCallSettleIfUnderLimit(context, 500L);
             }
-            boolean inCall = SamsungClockPrefs.isAnyCallActive(context);
-            String sig = SamsungClockPrefs.computeStateSignature(context);
-            String last =
-                    ClockChipManager.getPrefs(context)
-                            .getString(SamsungClockPrefs.KEY_LAST_SIGNATURE, "");
-            if (sig.equals(last)
-                    && SamsungClockPrefs.isSecureStateHealthy(context, inCall)
-                    && (inCall || ClockChipManager.isChipNotificationActive(context))) {
-                return;
-            }
+            if (ClockChipManager.isStateSynced(context)) return;
         } else if (Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action)
                 || Intent.ACTION_BOOT_COMPLETED.equals(action)
                 || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
@@ -41,24 +31,23 @@ public final class BootReceiver extends BroadcastReceiver {
     }
 
     private static boolean isRecognizedAction(String action) {
-        if (action == null) return false;
-        switch (action) {
-            case ClockChipManager.ACTION_CHIP_DISMISSED:
-            case TelephonyManager.ACTION_PHONE_STATE_CHANGED:
-            case Intent.ACTION_LOCKED_BOOT_COMPLETED:
-            case Intent.ACTION_BOOT_COMPLETED:
-            case Intent.ACTION_MY_PACKAGE_REPLACED:
-            case Intent.ACTION_TIME_CHANGED:
-            case Intent.ACTION_TIMEZONE_CHANGED:
-            case Intent.ACTION_DATE_CHANGED:
-            case Intent.ACTION_LOCALE_CHANGED:
-                return true;
-            default:
-                return false;
-        }
+        return action != null
+                && switch (action) {
+                    case ClockChipManager.ACTION_CHIP_DISMISSED,
+                            TelephonyManager.ACTION_PHONE_STATE_CHANGED,
+                            Intent.ACTION_LOCKED_BOOT_COMPLETED,
+                            Intent.ACTION_BOOT_COMPLETED,
+                            Intent.ACTION_MY_PACKAGE_REPLACED,
+                            Intent.ACTION_TIME_CHANGED,
+                            Intent.ACTION_TIMEZONE_CHANGED,
+                            Intent.ACTION_DATE_CHANGED,
+                            Intent.ACTION_LOCALE_CHANGED ->
+                            true;
+                    default -> false;
+                };
     }
 
-    private static void finishSafely(PendingResult pending) {
+    static void finishSafely(PendingResult pending) {
         if (pending == null) return;
         try {
             pending.finish();

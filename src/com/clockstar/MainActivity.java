@@ -26,7 +26,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.text.TextPaint;
-import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -42,11 +41,27 @@ import android.widget.TextView;
 import android.widget.Toast;
 import java.util.Date;
 import java.util.Locale;
+import java.util.function.IntConsumer;
 import rikka.shizuku.Shizuku;
 
 public final class MainActivity extends Activity {
     private static final int ACCENT_BLUE = 0xFF387AFF;
     private static final int DESTRUCTIVE_RED = 0xFFE53935;
+
+    private static final String[] DATE_POS_LABELS = {
+        "Right of time", "Left of time", "Below time (2 lines)", "Above time (2 lines)"
+    };
+    private static final String[] AMPM_LABELS = {"Hidden", "Normal", "Small"};
+    private static final String[] FONT_LABELS = {
+        "Default", "Regular", "Bold", "Monospace", "Serif"
+    };
+    private static final String[] COLOR_LABELS = {
+        "Auto", "Dynamic accent", "White", "Blue", "Mint", "Amber", "Coral"
+    };
+    private static final String[] PILL_LABELS = {
+        "None", "Subtle", "Dynamic accent", "Blue", "Dark"
+    };
+    private static final String[] TAP_LABELS = {"Clock", "Calendar", "ClockStar settings"};
 
     private static final Uri[] OBSERVED_URIS = {
         Settings.Secure.getUriFor("icon_blacklist"),
@@ -168,25 +183,14 @@ public final class MainActivity extends Activity {
 
     private void resolveThemePalette() {
         isDark = computeIsNightUi();
-        if (isDark) {
-            bgPage = 0xFF000000;
-            bgCard = 0xFF17171A;
-            bgChipIdle = 0xFF25262C;
-            bgSwitchOnBar = 0xFF1F3156;
-            bgSwitchOffBar = 0xFF1E1F24;
-            textPrimary = 0xFFFAFAFC;
-            textSecondary = 0xFF90909A;
-            dividerColor = 0x1FFFFFFF;
-        } else {
-            bgPage = 0xFFF2F2F7;
-            bgCard = 0xFFFCFCFE;
-            bgChipIdle = 0xFFEAEAF0;
-            bgSwitchOnBar = 0xFFD9E6FF;
-            bgSwitchOffBar = 0xFFE4E5EC;
-            textPrimary = 0xFF121216;
-            textSecondary = 0xFF666672;
-            dividerColor = 0x14000000;
-        }
+        bgPage = isDark ? 0xFF000000 : 0xFFF2F2F7;
+        bgCard = isDark ? 0xFF17171A : 0xFFFCFCFE;
+        bgChipIdle = isDark ? 0xFF25262C : 0xFFEAEAF0;
+        bgSwitchOnBar = isDark ? 0xFF1F3156 : 0xFFD9E6FF;
+        bgSwitchOffBar = isDark ? 0xFF1E1F24 : 0xFFE4E5EC;
+        textPrimary = isDark ? 0xFFFAFAFC : 0xFF121216;
+        textSecondary = isDark ? 0xFF90909A : 0xFF666672;
+        dividerColor = isDark ? 0x1FFFFFFF : 0x14000000;
     }
 
     @SuppressWarnings("deprecation")
@@ -252,9 +256,9 @@ public final class MainActivity extends Activity {
         }
         addCardWithMargin(buildMasterSwitchBar(enabled), 12);
         addCardWithMargin(buildStatusBarPreviewCard(enabled), 16);
-        addCardWithMargin(buildSamsungClockDateCard(enabled), 14);
-        addCardWithMargin(buildGapCard(enabled), 14);
-        addCardWithMargin(buildHomeIconCard(), 14);
+        addCardWithMargin(buildClockDateCard(enabled), 14);
+        addCardWithMargin(buildAppearanceCard(enabled), 14);
+        addCardWithMargin(buildActionCard(), 14);
         addCardWithMargin(buildUninstallCard(), 8);
     }
 
@@ -279,9 +283,7 @@ public final class MainActivity extends Activity {
 
         card.addView(makeChecklistRow(hasSecure, "Status bar clock & QuickStar sync"));
         card.addView(makeChecklistRow(hasSecret, "Hide Lock Screen Now Bar card"));
-        if (!hasNotif) {
-            card.addView(makeChecklistRow(false, "Notification permission"));
-        }
+        if (!hasNotif) card.addView(makeChecklistRow(false, "Notification permission"));
 
         TextView shizukuBtn =
                 makePillButton(
@@ -347,37 +349,32 @@ public final class MainActivity extends Activity {
     }
 
     private void executeShizukuSetup() {
-        final Context appCtx = getApplicationContext();
+        Context appCtx = getApplicationContext();
         new Thread(
                         () -> {
                             try {
                                 boolean ok = SetupCli.runShizukuSetup(appCtx);
-                                runOnUiThread(
-                                        () -> {
-                                            if (isFinishing() || isDestroyed()) return;
-                                            Toast.makeText(
-                                                            this,
-                                                            ok
-                                                                    ? "Setup complete!"
-                                                                    : "Permissions applied",
-                                                            Toast.LENGTH_SHORT)
-                                                    .show();
-                                            refreshUi();
-                                        });
+                                postUiToast(
+                                        ok ? "Setup complete!" : "Permissions applied",
+                                        Toast.LENGTH_SHORT,
+                                        true);
                             } catch (Exception e) {
-                                runOnUiThread(
-                                        () -> {
-                                            if (isFinishing() || isDestroyed()) return;
-                                            Toast.makeText(
-                                                            this,
-                                                            "Shizuku setup error: "
-                                                                    + e.getMessage(),
-                                                            Toast.LENGTH_LONG)
-                                                    .show();
-                                        });
+                                postUiToast(
+                                        "Shizuku setup error: " + e.getMessage(),
+                                        Toast.LENGTH_LONG,
+                                        false);
                             }
                         })
                 .start();
+    }
+
+    private void postUiToast(String msg, int duration, boolean refresh) {
+        runOnUiThread(
+                () -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    Toast.makeText(this, msg, duration).show();
+                    if (refresh) refreshUi();
+                });
     }
 
     private View buildMasterSwitchBar(boolean enabled) {
@@ -412,18 +409,18 @@ public final class MainActivity extends Activity {
         strip.setOrientation(LinearLayout.HORIZONTAL);
         strip.setGravity(Gravity.CENTER_VERTICAL);
         strip.setPadding(dp(18), dp(10), dp(18), dp(10));
-
-        GradientDrawable stripBg = new GradientDrawable();
-        stripBg.setColor(darkSurface ? 0xFF131418 : 0xFFE9ECF2);
-        stripBg.setCornerRadius(dp(19));
-        stripBg.setStroke(Math.max(1, dp(0.8f)), darkSurface ? 0x1AFFFFFF : 0x14000000);
-        strip.setBackground(stripBg);
+        strip.setBackground(
+                makeStrokeDrawable(
+                        darkSurface ? 0xFF131418 : 0xFFE9ECF2,
+                        19f,
+                        darkSurface ? 0x1AFFFFFF : 0x14000000));
 
         boolean useStacked = chipActive && spec.stacked;
         int stockColor =
                 darkSurface
                         ? SamsungClockPrefs.STATUS_BAR_LIGHT_TEXT
                         : SamsungClockPrefs.STATUS_BAR_DARK_TEXT;
+
         TextClock previewClock = new TextClock(this);
         previewClock.setFormat24Hour(chipActive ? spec.format24 : spec.stockFormat24);
         previewClock.setFormat12Hour(chipActive ? spec.format12 : spec.stockFormat12);
@@ -447,10 +444,7 @@ public final class MainActivity extends Activity {
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         if (chipActive && spec.chipBgColor != 0) {
-            GradientDrawable pillBg = new GradientDrawable();
-            pillBg.setColor(spec.chipBgColor);
-            pillBg.setCornerRadius(dp(99));
-            previewClock.setBackground(pillBg);
+            previewClock.setBackground(makeStrokeDrawable(spec.chipBgColor, 99f, 0));
             int pStart = dp(Math.max(2f, 5f + SamsungClockPrefs.getLeftGapDp(this)));
             int pEnd = dp(Math.max(2f, 5f + SamsungClockPrefs.getRightGapDp(this)));
             previewClock.setPaddingRelative(pStart, dp(2), pEnd, dp(2));
@@ -477,7 +471,7 @@ public final class MainActivity extends Activity {
         return 85;
     }
 
-    private View buildSamsungClockDateCard(boolean enabled) {
+    private View buildClockDateCard(boolean enabled) {
         LinearLayout card = makeRoundedCard(bgCard, 26);
         boolean showSec = SamsungClockPrefs.isShowSecondsEnabled(this);
         boolean smallSec = SamsungClockPrefs.isSmallSecondsEnabled(this);
@@ -492,103 +486,88 @@ public final class MainActivity extends Activity {
         card.addView(
                 makeSwitchRow(
                         "Show seconds",
-                        "",
                         showSec,
-                        true,
-                        v -> {
-                            SamsungClockPrefs.setShowSecondsEnabled(this, !showSec);
-                            ClockChipManager.apply(this);
-                            refreshUi();
-                        }));
+                        v -> applyChange(() -> SamsungClockPrefs.setShowSecondsEnabled(this, !showSec))));
         card.addView(makeDivider());
 
         if (showSec) {
             card.addView(
                     makeSwitchRow(
                             "Smaller seconds",
-                            "",
                             smallSec,
-                            true,
-                            v -> {
-                                SamsungClockPrefs.setSmallSecondsEnabled(this, !smallSec);
-                                ClockChipManager.apply(this);
-                                refreshUi();
-                            }));
+                            v ->
+                                    applyChange(
+                                            () ->
+                                                    SamsungClockPrefs.setSmallSecondsEnabled(
+                                                            this, !smallSec))));
             card.addView(makeDivider());
         }
 
         card.addView(
                 makeSwitchRow(
                         "Show date",
-                        "",
                         showDate,
-                        true,
                         v -> {
-                            if (!ensureWritePermissionOrWarn()) return;
-                            SamsungClockPrefs.setShowDateEnabled(this, !showDate);
-                            ClockChipManager.apply(this);
-                            refreshUi();
+                            if (ensureWritePermissionOrWarn()) {
+                                applyChange(
+                                        () -> SamsungClockPrefs.setShowDateEnabled(this, !showDate));
+                            }
                         }));
         card.addView(makeDivider());
 
         if (showDate) {
+            Date now = new Date();
+            String[] fmtLabels = new String[6];
+            for (int i = 0; i < 6; i++) {
+                fmtLabels[i] = SamsungClockPrefs.formatDatePreview(locale, i, now);
+            }
             card.addView(
                     makeValueRow(
                             "Date format",
-                            SamsungClockPrefs.formatDatePreview(locale, dateFmt, new Date()),
-                            true,
+                            fmtLabels[dateFmt],
                             v -> {
                                 if (ensureWritePermissionOrWarn()) {
-                                    showDateFormatDialog(locale, dateFmt);
+                                    showChoiceDialog(
+                                            "Date format",
+                                            fmtLabels,
+                                            dateFmt,
+                                            w -> SamsungClockPrefs.setQuickStarDateFormat(this, w));
                                 }
                             }));
             card.addView(makeDivider());
-
-            String[] posLabels = {
-                "Right of time", "Left of time", "Below time (2 lines)", "Above time (2 lines)"
-            };
             card.addView(
-                    makeValueRow(
+                    makeChoiceRow(
                             "Date position",
-                            posLabels[datePos],
-                            true,
-                            v ->
-                                    showChoiceDialog(
-                                            "Date position",
-                                            posLabels,
-                                            datePos,
-                                            which -> SamsungClockPrefs.setDatePosition(this, which))));
+                            DATE_POS_LABELS,
+                            datePos,
+                            w -> SamsungClockPrefs.setDatePosition(this, w)));
             card.addView(makeDivider());
         }
 
         if (!is24h) {
-            String[] amPmLabels = {"Hidden", "Normal", "Small"};
             card.addView(
                     makeValueRow(
                             "AM/PM",
-                            amPmLabels[amPmStyle],
-                            true,
+                            AMPM_LABELS[amPmStyle],
                             v -> {
-                                if (!ensureWritePermissionOrWarn()) return;
-                                showChoiceDialog(
-                                        "AM/PM",
-                                        amPmLabels,
-                                        amPmStyle,
-                                        which -> SamsungClockPrefs.setAmPmStyle(this, which));
+                                if (ensureWritePermissionOrWarn()) {
+                                    showChoiceDialog(
+                                            "AM/PM",
+                                            AMPM_LABELS,
+                                            amPmStyle,
+                                            w -> SamsungClockPrefs.setAmPmStyle(this, w));
+                                }
                             }));
             card.addView(makeDivider());
-
             card.addView(
                     makeSwitchRow(
                             "Leading zero",
-                            "",
                             pad12h,
-                            true,
-                            v -> {
-                                SamsungClockPrefs.setLeadingZero12hEnabled(this, !pad12h);
-                                ClockChipManager.apply(this);
-                                refreshUi();
-                            }));
+                            v ->
+                                    applyChange(
+                                            () ->
+                                                    SamsungClockPrefs.setLeadingZero12hEnabled(
+                                                            this, !pad12h))));
             card.addView(makeDivider());
         }
 
@@ -596,7 +575,6 @@ public final class MainActivity extends Activity {
                 makeValueRow(
                         "Time format",
                         is24h ? "24-hour" : "12-hour",
-                        true,
                         v -> {
                             try {
                                 startActivity(new Intent(Settings.ACTION_DATE_SETTINGS));
@@ -607,97 +585,37 @@ public final class MainActivity extends Activity {
         return card;
     }
 
-    private void showDateFormatDialog(Locale locale, int currentFmt) {
-        Date now = new Date();
-        String[] labels = new String[6];
-        for (int i = 0; i < 6; i++) {
-            labels[i] = SamsungClockPrefs.formatDatePreview(locale, i, now);
-        }
-        showChoiceDialog(
-                "Date format",
-                labels,
-                currentFmt,
-                which -> SamsungClockPrefs.setQuickStarDateFormat(this, which));
-    }
-
-    private void showChoiceDialog(
-            String title,
-            String[] labels,
-            int currentIdx,
-            java.util.function.IntConsumer onSelected) {
-        new AlertDialog.Builder(this)
-                .setTitle(title)
-                .setSingleChoiceItems(
-                        labels,
-                        currentIdx,
-                        (dialog, which) -> {
-                            onSelected.accept(which);
-                            ClockChipManager.apply(this);
-                            refreshUi();
-                            dialog.dismiss();
-                        })
-                .setNegativeButton("Cancel", null)
-                .show();
-    }
-
-    private View buildGapCard(boolean enabled) {
+    private View buildAppearanceCard(boolean enabled) {
         LinearLayout card = makeRoundedCard(bgCard, 26);
-        int fontStyle = SamsungClockPrefs.getFontStyle(this);
-        int colorMode = SamsungClockPrefs.getTextColorMode(this);
-        int pillStyle = SamsungClockPrefs.getPillStyle(this);
         float sizeDp = SamsungClockPrefs.getTextSizeDp(this);
         float leftDp = SamsungClockPrefs.getLeftGapDp(this);
         float rightDp = SamsungClockPrefs.getRightGapDp(this);
 
-        String[] fontLabels = {"Default", "Regular", "Bold", "Monospace", "Serif"};
         card.addView(
-                makeValueRow(
+                makeChoiceRow(
                         "Font style",
-                        fontLabels[fontStyle],
-                        true,
-                        v ->
-                                showChoiceDialog(
-                                        "Font style",
-                                        fontLabels,
-                                        fontStyle,
-                                        which -> SamsungClockPrefs.setFontStyle(this, which))));
+                        FONT_LABELS,
+                        SamsungClockPrefs.getFontStyle(this),
+                        w -> SamsungClockPrefs.setFontStyle(this, w)));
         card.addView(makeDivider());
-
-        String[] colorLabels = {
-            "Auto", "Dynamic accent", "White", "Blue", "Mint", "Amber", "Coral"
-        };
         card.addView(
-                makeValueRow(
+                makeChoiceRow(
                         "Text color",
-                        colorLabels[colorMode],
-                        true,
-                        v ->
-                                showChoiceDialog(
-                                        "Text color",
-                                        colorLabels,
-                                        colorMode,
-                                        which ->
-                                                SamsungClockPrefs.setTextColorMode(this, which))));
+                        COLOR_LABELS,
+                        SamsungClockPrefs.getTextColorMode(this),
+                        w -> SamsungClockPrefs.setTextColorMode(this, w)));
         card.addView(makeDivider());
-
-        String[] pillLabels = {"None", "Subtle", "Dynamic accent", "Blue", "Dark"};
         card.addView(
-                makeValueRow(
+                makeChoiceRow(
                         "Background pill",
-                        pillLabels[pillStyle],
-                        true,
-                        v ->
-                                showChoiceDialog(
-                                        "Background pill",
-                                        pillLabels,
-                                        pillStyle,
-                                        which -> SamsungClockPrefs.setPillStyle(this, which))));
+                        PILL_LABELS,
+                        SamsungClockPrefs.getPillStyle(this),
+                        w -> SamsungClockPrefs.setPillStyle(this, w)));
         card.addView(makeDivider());
-
         card.addView(
                 makeStepperRow(
                         "Text size",
-                        formatSizeDp(sizeDp),
+                        formatDpNum(sizeDp) + " dp",
                         sizeDp,
                         SamsungClockPrefs.DEFAULT_TEXT_SIZE_DP,
                         SamsungClockPrefs.MIN_TEXT_SIZE_DP,
@@ -707,7 +625,7 @@ public final class MainActivity extends Activity {
         card.addView(
                 makeStepperRow(
                         "Left gap",
-                        formatGapDp(leftDp),
+                        formatSignedGapDp(leftDp),
                         leftDp,
                         0.0f,
                         SamsungClockPrefs.MIN_GAP_DP,
@@ -717,7 +635,7 @@ public final class MainActivity extends Activity {
         card.addView(
                 makeStepperRow(
                         "Right gap",
-                        formatGapDp(rightDp),
+                        formatSignedGapDp(rightDp),
                         rightDp,
                         0.0f,
                         SamsungClockPrefs.MIN_GAP_DP,
@@ -727,31 +645,21 @@ public final class MainActivity extends Activity {
         return card;
     }
 
-    private View buildHomeIconCard() {
+    private View buildActionCard() {
         LinearLayout card = makeRoundedCard(bgCard, 26);
-        int tapAction = SamsungClockPrefs.getTapAction(this);
         boolean showIcon = SamsungClockPrefs.isLauncherIconEnabled(this);
 
-        String[] tapLabels = {"Clock", "Calendar", "ClockStar settings"};
         card.addView(
-                makeValueRow(
+                makeChoiceRow(
                         "Tap action",
-                        tapLabels[tapAction],
-                        true,
-                        v ->
-                                showChoiceDialog(
-                                        "Tap action",
-                                        tapLabels,
-                                        tapAction,
-                                        which -> SamsungClockPrefs.setTapAction(this, which))));
+                        TAP_LABELS,
+                        SamsungClockPrefs.getTapAction(this),
+                        w -> SamsungClockPrefs.setTapAction(this, w)));
         card.addView(makeDivider());
-
         card.addView(
                 makeSwitchRow(
                         "Show app on Home screen",
-                        "",
                         showIcon,
-                        true,
                         v -> {
                             SamsungClockPrefs.setLauncherIconEnabled(this, !showIcon);
                             refreshUi();
@@ -774,13 +682,34 @@ public final class MainActivity extends Activity {
                     } catch (Exception ignored) {
                         try {
                             startActivity(
-                                    new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri));
+                                     new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri));
                         } catch (Exception ignored2) {
                         }
                     }
                 });
         card.addView(btn);
         return card;
+    }
+
+    private void applyChange(Runnable mutation) {
+        mutation.run();
+        ClockChipManager.apply(this);
+        refreshUi();
+    }
+
+    private void showChoiceDialog(
+            String title, String[] labels, int currentIdx, IntConsumer onSelected) {
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setSingleChoiceItems(
+                        labels,
+                        currentIdx,
+                        (dialog, which) -> {
+                            applyChange(() -> onSelected.accept(which));
+                            dialog.dismiss();
+                        })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private boolean ensureWritePermissionOrWarn() {
@@ -793,52 +722,40 @@ public final class MainActivity extends Activity {
         return false;
     }
 
-    private View makeSwitchRow(
-            String titleText,
-            String summaryText,
-            boolean checked,
-            boolean rowEnabled,
-            View.OnClickListener onClick) {
+    private View makeSwitchRow(String titleText, boolean checked, View.OnClickListener onClick) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(20), dp(15), dp(18), dp(15));
-        row.setAlpha(rowEnabled ? 1.0f : 0.45f);
-
-        LinearLayout textCol = new LinearLayout(this);
-        textCol.setOrientation(LinearLayout.VERTICAL);
-        textCol.addView(makeLabel(titleText, 16f, textPrimary, 500));
-
-        if (!TextUtils.isEmpty(summaryText)) {
-            TextView s = makeLabel(summaryText, 12.5f, textSecondary, 400);
-            s.setPadding(0, dp(2), dp(8), 0);
-            textCol.addView(s);
-        }
-
         row.addView(
-                textCol,
+                makeLabel(titleText, 16f, textPrimary, 500),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
         Switch sw = makeStyledSwitch(checked);
         sw.setClickable(false);
         row.addView(sw);
-        if (rowEnabled) row.setOnClickListener(onClick);
+        row.setOnClickListener(onClick);
         return row;
     }
 
+    private View makeChoiceRow(
+            String title, String[] labels, int currentIdx, IntConsumer onSelected) {
+        return makeValueRow(
+                title,
+                labels[currentIdx],
+                v -> showChoiceDialog(title, labels, currentIdx, onSelected));
+    }
+
     private View makeValueRow(
-            String titleText, String valueText, boolean rowEnabled, View.OnClickListener onClick) {
+            String titleText, String valueText, View.OnClickListener onClick) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(20), dp(15), dp(20), dp(15));
-        row.setAlpha(rowEnabled ? 1.0f : 0.42f);
-
         row.addView(
                 makeLabel(titleText, 16f, textPrimary, 500),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         row.addView(makeLabel(valueText, 14f, ACCENT_BLUE, 500));
-        if (rowEnabled) row.setOnClickListener(onClick);
+        row.setOnClickListener(onClick);
         return row;
     }
 
@@ -854,78 +771,59 @@ public final class MainActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(20), dp(11), dp(16), dp(11));
-
         row.addView(
                 makeLabel(titleText, 16f, textPrimary, 500),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         boolean modified = Math.abs(curDp - defaultDp) >= 0.01f;
-        TextView val =
-                makeLabel(valueText, 13.5f, modified ? ACCENT_BLUE : textSecondary, 500);
+        TextView val = makeLabel(valueText, 13.5f, modified ? ACCENT_BLUE : textSecondary, 500);
         val.setFontFeatureSettings("tnum");
         val.setPadding(dp(8), dp(6), dp(10), dp(6));
-        if (modified) {
-            val.setOnClickListener(v -> applyGapChange(setter, defaultDp));
-        }
+        if (modified) val.setOnClickListener(v -> applyChange(() -> setter.set(defaultDp)));
         row.addView(val);
 
-        boolean canDec = curDp > minDp + 0.01f;
-        boolean canInc = curDp < maxDp - 0.01f;
         LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(dp(34), dp(34));
         mLp.setMarginEnd(dp(6));
         row.addView(
-                makeStepButton("−", canDec, () -> applyGapChange(setter, curDp - 0.5f)), mLp);
+                makeStepButton(
+                        "−",
+                        curDp > minDp + 0.01f,
+                        () -> applyChange(() -> setter.set(curDp - 0.5f))),
+                mLp);
         row.addView(
-                makeStepButton("+", canInc, () -> applyGapChange(setter, curDp + 0.5f)),
+                makeStepButton(
+                        "+",
+                        curDp < maxDp - 0.01f,
+                        () -> applyChange(() -> setter.set(curDp + 0.5f))),
                 new LinearLayout.LayoutParams(dp(34), dp(34)));
         return row;
-    }
-
-    private void applyGapChange(GapSetter setter, float nextDp) {
-        setter.set(nextDp);
-        ClockChipManager.apply(this);
-        refreshUi();
     }
 
     private TextView makeStepButton(String symbol, boolean enabledBtn, Runnable onClick) {
         TextView btn = makeLabel(symbol, 18f, textPrimary, 600);
         btn.setGravity(Gravity.CENTER);
         btn.setAlpha(enabledBtn ? 1.0f : 0.35f);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(bgChipIdle);
-        bg.setCornerRadius(dp(17));
-        btn.setBackground(bg);
-        if (enabledBtn) {
-            btn.setOnClickListener(v -> onClick.run());
-        }
+        btn.setBackground(makeStrokeDrawable(bgChipIdle, 17f, 0));
+        if (enabledBtn) btn.setOnClickListener(v -> onClick.run());
         return btn;
     }
 
-    private static String formatSizeDp(float v) {
-        String num =
-                (Math.abs(v - Math.round(v)) < 0.01f)
-                        ? String.valueOf(Math.round(v))
-                        : String.format(Locale.US, "%.1f", v);
-        return num + " dp";
+    private static String formatDpNum(float v) {
+        return (Math.abs(v - Math.round(v)) < 0.01f)
+                ? String.valueOf(Math.round(v))
+                : String.format(Locale.US, "%.1f", v);
     }
 
-    private static String formatGapDp(float v) {
+    private static String formatSignedGapDp(float v) {
         if (Math.abs(v) < 0.01f) return "0 dp";
-        String num =
-                (Math.abs(v - Math.round(v)) < 0.01f)
-                        ? String.valueOf(Math.round(v))
-                        : String.format(Locale.US, "%.1f", v);
-        return (v > 0f ? "+" : "") + num + " dp";
+        return (v > 0f ? "+" : "") + formatDpNum(v) + " dp";
     }
 
     private TextView makePillButton(String label, int bgColor, int fgColor) {
         TextView btn = makeLabel(label, 14.5f, fgColor, 600);
         btn.setGravity(Gravity.CENTER);
         btn.setPadding(dp(16), dp(12), dp(16), dp(12));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(bgColor);
-        bg.setCornerRadius(dp(22));
-        btn.setBackground(bg);
+        btn.setBackground(makeStrokeDrawable(bgColor, 22f, 0));
         return btn;
     }
 
@@ -960,11 +858,16 @@ public final class MainActivity extends Activity {
     private LinearLayout makeRoundedCard(int color, float radiusDp) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(color);
-        bg.setCornerRadius(dp(radiusDp));
-        box.setBackground(bg);
+        box.setBackground(makeStrokeDrawable(color, radiusDp, 0));
         return box;
+    }
+
+    private GradientDrawable makeStrokeDrawable(int fillColor, float radiusDp, int strokeColor) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(fillColor);
+        bg.setCornerRadius(dp(radiusDp));
+        if (strokeColor != 0) bg.setStroke(Math.max(1, dp(0.8f)), strokeColor);
+        return bg;
     }
 
     private View makeDivider() {

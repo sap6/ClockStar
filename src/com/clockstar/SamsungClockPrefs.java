@@ -86,16 +86,13 @@ public final class SamsungClockPrefs {
     public static final float MIN_GAP_DP = -6.0f;
     public static final float MAX_GAP_DP = 16.0f;
 
+    public static final int STATUS_BAR_LIGHT_TEXT = 0xEDFFFFFF;
+    public static final int STATUS_BAR_DARK_TEXT = 0xD91C1C1E;
+
     private static final String KEY_ORIG_SNAPSHOT_TAKEN = "orig_snapshot_taken";
     private static final String KEY_ORIG_CLOCK_HIDDEN = "orig_clock_hidden";
     private static final String KEY_ORIG_CLOCK_POS = "orig_clock_pos";
     private static final String KEY_TABLET_DATE_OVERRIDE = "tablet_date_override";
-
-    private static final SparseArray<Typeface> FONT_CACHE = new SparseArray<>(4);
-    private static Typeface sBaseSecFont;
-
-    public static final int STATUS_BAR_LIGHT_TEXT = 0xEDFFFFFF;
-    public static final int STATUS_BAR_DARK_TEXT = 0xD91C1C1E;
 
     private static final float BASE_SEAMLESS_START_DP = -5.0f;
     private static final float BASE_SEAMLESS_END_DP = -5.0f;
@@ -108,6 +105,9 @@ public final class SamsungClockPrefs {
     private static final String TOKEN_MIDDLE_POS = "middle_clock_position";
     private static final String TOKEN_RIGHT_POS = "right_clock_position";
     private static final String TOKEN_CLOCK = "clock";
+
+    private static final SparseArray<Typeface> FONT_CACHE = new SparseArray<>(4);
+    private static Typeface sBaseSecFont;
 
     public static final class ClockSpec {
         public final CharSequence format24;
@@ -167,6 +167,24 @@ public final class SamsungClockPrefs {
     }
 
     private SamsungClockPrefs() {}
+
+    private static SharedPreferences prefs(Context c) {
+        return ClockChipManager.getPrefs(c);
+    }
+
+    private static int getBoundedInt(Context c, String key, int def, int max) {
+        int v = prefs(c).getInt(key, def);
+        return (v >= 0 && v <= max) ? v : def;
+    }
+
+    private static void putBoundedInt(Context c, String key, int val, int max) {
+        prefs(c).edit().putInt(key, (val >= 0 && val <= max) ? val : 0).apply();
+    }
+
+    private static float clampHalfDp(float v, float def, float min, float max) {
+        if (Float.isNaN(v)) return def;
+        return Math.max(min, Math.min(max, Math.round(v * 2.0f) / 2.0f));
+    }
 
     public static boolean hasWriteSecureSettings(Context context) {
         return context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
@@ -260,188 +278,160 @@ public final class SamsungClockPrefs {
                 == Configuration.UI_MODE_NIGHT_YES;
     }
 
-    public static int getFontStyle(Context context) {
-        int v = ClockChipManager.getPrefs(context).getInt(KEY_FONT_STYLE, FONT_DEFAULT);
-        return (v >= FONT_DEFAULT && v <= FONT_SERIF) ? v : FONT_DEFAULT;
+    public static int getFontStyle(Context c) {
+        return getBoundedInt(c, KEY_FONT_STYLE, FONT_DEFAULT, FONT_SERIF);
     }
 
-    public static void setFontStyle(Context context, int style) {
-        int clamped = (style >= FONT_DEFAULT && style <= FONT_SERIF) ? style : FONT_DEFAULT;
-        ClockChipManager.getPrefs(context).edit().putInt(KEY_FONT_STYLE, clamped).apply();
+    public static void setFontStyle(Context c, int style) {
+        putBoundedInt(c, KEY_FONT_STYLE, style, FONT_SERIF);
     }
 
-    public static int getTextColorMode(Context context) {
-        int v = ClockChipManager.getPrefs(context).getInt(KEY_TEXT_COLOR_MODE, COLOR_AUTO);
-        return (v >= COLOR_AUTO && v <= COLOR_CORAL) ? v : COLOR_AUTO;
+    public static int getTextColorMode(Context c) {
+        return getBoundedInt(c, KEY_TEXT_COLOR_MODE, COLOR_AUTO, COLOR_CORAL);
     }
 
-    public static void setTextColorMode(Context context, int mode) {
-        int clamped = (mode >= COLOR_AUTO && mode <= COLOR_CORAL) ? mode : COLOR_AUTO;
-        ClockChipManager.getPrefs(context).edit().putInt(KEY_TEXT_COLOR_MODE, clamped).apply();
+    public static void setTextColorMode(Context c, int mode) {
+        putBoundedInt(c, KEY_TEXT_COLOR_MODE, mode, COLOR_CORAL);
     }
 
-    public static int getPillStyle(Context context) {
-        int v = ClockChipManager.getPrefs(context).getInt(KEY_PILL_STYLE, PILL_NONE);
-        return (v >= PILL_NONE && v <= PILL_DARK) ? v : PILL_NONE;
+    public static int getPillStyle(Context c) {
+        return getBoundedInt(c, KEY_PILL_STYLE, PILL_NONE, PILL_DARK);
     }
 
-    public static void setPillStyle(Context context, int style) {
-        int clamped = (style >= PILL_NONE && style <= PILL_DARK) ? style : PILL_NONE;
-        ClockChipManager.getPrefs(context).edit().putInt(KEY_PILL_STYLE, clamped).apply();
+    public static void setPillStyle(Context c, int style) {
+        putBoundedInt(c, KEY_PILL_STYLE, style, PILL_DARK);
     }
 
-    public static int getTapAction(Context context) {
-        int v = ClockChipManager.getPrefs(context).getInt(KEY_TAP_ACTION, TAP_ACTION_CLOCK);
-        return (v >= TAP_ACTION_CLOCK && v <= TAP_ACTION_SETTINGS) ? v : TAP_ACTION_CLOCK;
+    public static int getTapAction(Context c) {
+        return getBoundedInt(c, KEY_TAP_ACTION, TAP_ACTION_CLOCK, TAP_ACTION_SETTINGS);
     }
 
-    public static void setTapAction(Context context, int action) {
-        int clamped =
-                (action >= TAP_ACTION_CLOCK && action <= TAP_ACTION_SETTINGS)
-                        ? action
-                        : TAP_ACTION_CLOCK;
-        ClockChipManager.getPrefs(context).edit().putInt(KEY_TAP_ACTION, clamped).apply();
+    public static void setTapAction(Context c, int action) {
+        putBoundedInt(c, KEY_TAP_ACTION, action, TAP_ACTION_SETTINGS);
+    }
+
+    public static int getDatePosition(Context c) {
+        return getBoundedInt(c, KEY_DATE_POSITION, DATE_POS_AFTER, DATE_POS_ABOVE);
+    }
+
+    public static void setDatePosition(Context c, int pos) {
+        putBoundedInt(c, KEY_DATE_POSITION, pos, DATE_POS_ABOVE);
+    }
+
+    public static boolean isShowSecondsEnabled(Context c) {
+        return prefs(c).getBoolean(KEY_SHOW_SECONDS, true);
+    }
+
+    public static void setShowSecondsEnabled(Context c, boolean enabled) {
+        prefs(c).edit().putBoolean(KEY_SHOW_SECONDS, enabled).apply();
+    }
+
+    public static boolean isSmallSecondsEnabled(Context c) {
+        return prefs(c).getBoolean(KEY_SMALL_SECONDS, false);
+    }
+
+    public static void setSmallSecondsEnabled(Context c, boolean enabled) {
+        prefs(c).edit().putBoolean(KEY_SMALL_SECONDS, enabled).apply();
+    }
+
+    public static boolean isLeadingZero12hEnabled(Context c) {
+        return prefs(c).getBoolean(KEY_LEADING_ZERO_12H, false);
+    }
+
+    public static void setLeadingZero12hEnabled(Context c, boolean enabled) {
+        prefs(c).edit().putBoolean(KEY_LEADING_ZERO_12H, enabled).apply();
+    }
+
+    public static int getAmPmStyle(Context c) {
+        if (!isShowAmPmEnabled(c)) return AMPM_HIDDEN;
+        return prefs(c).getBoolean(KEY_SMALL_AMPM, false) ? AMPM_SMALL : AMPM_NORMAL;
+    }
+
+    public static boolean setAmPmStyle(Context c, int style) {
+        prefs(c).edit().putBoolean(KEY_SMALL_AMPM, style == AMPM_SMALL).apply();
+        return setShowAmPmEnabled(c, style != AMPM_HIDDEN);
+    }
+
+    public static float getTextSizeDp(Context c) {
+        return clampHalfDp(
+                prefs(c).getFloat(KEY_TEXT_SIZE_DP, DEFAULT_TEXT_SIZE_DP),
+                DEFAULT_TEXT_SIZE_DP,
+                MIN_TEXT_SIZE_DP,
+                MAX_TEXT_SIZE_DP);
+    }
+
+    public static void setTextSizeDp(Context c, float dpVal) {
+        prefs(c).edit()
+                .putFloat(
+                        KEY_TEXT_SIZE_DP,
+                        clampHalfDp(dpVal, DEFAULT_TEXT_SIZE_DP, MIN_TEXT_SIZE_DP, MAX_TEXT_SIZE_DP))
+                .apply();
+    }
+
+    public static float getLeftGapDp(Context c) {
+        return clampHalfDp(
+                prefs(c).getFloat(KEY_START_OFFSET_DP, 0.0f), 0.0f, MIN_GAP_DP, MAX_GAP_DP);
+    }
+
+    public static float getRightGapDp(Context c) {
+        return clampHalfDp(
+                prefs(c).getFloat(KEY_END_OFFSET_DP, 0.0f), 0.0f, MIN_GAP_DP, MAX_GAP_DP);
+    }
+
+    public static void setLeftGapDp(Context c, float dpVal) {
+        prefs(c).edit()
+                .putFloat(KEY_START_OFFSET_DP, clampHalfDp(dpVal, 0.0f, MIN_GAP_DP, MAX_GAP_DP))
+                .apply();
+    }
+
+    public static void setRightGapDp(Context c, float dpVal) {
+        prefs(c).edit()
+                .putFloat(KEY_END_OFFSET_DP, clampHalfDp(dpVal, 0.0f, MIN_GAP_DP, MAX_GAP_DP))
+                .apply();
     }
 
     public static int resolveChipBgColor(Context context, int pillStyle) {
-        switch (pillStyle) {
-            case PILL_SUBTLE:
-                return isSystemDarkTheme(context) ? 0x33FFFFFF : 0x1F000000;
-            case PILL_DYNAMIC:
-                try {
-                    return context.getColor(android.R.color.system_accent1_600);
-                } catch (Throwable ignored) {
-                    return 0xFF387AFF;
-                }
-            case PILL_BLUE:
-                return 0xFF387AFF;
-            case PILL_DARK:
-                return 0xEB1C1E26;
-            case PILL_NONE:
-            default:
-                return 0x00000000;
-        }
-    }
-
-    public static int resolveTextColor(Context context) {
-        return resolveTextColor(context, getPillStyle(context));
+        return switch (pillStyle) {
+            case PILL_SUBTLE -> isSystemDarkTheme(context) ? 0x33FFFFFF : 0x1F000000;
+            case PILL_DYNAMIC -> systemColorOrDefault(context, android.R.color.system_accent1_600, 0xFF387AFF);
+            case PILL_BLUE -> 0xFF387AFF;
+            case PILL_DARK -> 0xEB1C1E26;
+            default -> 0x00000000;
+        };
     }
 
     public static int resolveTextColor(Context context, int pillStyle) {
         boolean onSolidPill =
                 pillStyle == PILL_DYNAMIC || pillStyle == PILL_BLUE || pillStyle == PILL_DARK;
         boolean darkBg = onSolidPill || isSystemDarkTheme(context);
-        switch (getTextColorMode(context)) {
-            case COLOR_DYNAMIC:
-                try {
-                    return context.getColor(
+        return switch (getTextColorMode(context)) {
+            case COLOR_DYNAMIC ->
+                    systemColorOrDefault(
+                            context,
                             darkBg
                                     ? android.R.color.system_accent1_200
-                                    : android.R.color.system_accent1_600);
-                } catch (Throwable ignored) {
-                    return darkBg ? 0xFF8AB4F8 : 0xFF1E65F3;
-                }
-            case COLOR_WHITE:
-                return 0xF5FFFFFF;
-            case COLOR_BLUE:
-                return darkBg ? 0xFF6EA8FF : 0xFF1E65F3;
-            case COLOR_MINT:
-                return darkBg ? 0xFF4EE080 : 0xFF168A42;
-            case COLOR_AMBER:
-                return darkBg ? 0xFFFFC857 : 0xFFC77700;
-            case COLOR_CORAL:
-                return darkBg ? 0xFFFF7A7A : 0xFFD9383A;
-            case COLOR_AUTO:
-            default:
-                if (onSolidPill) return 0xF5FFFFFF;
-                return isSystemDarkTheme(context) ? STATUS_BAR_LIGHT_TEXT : STATUS_BAR_DARK_TEXT;
+                                    : android.R.color.system_accent1_600,
+                            darkBg ? 0xFF8AB4F8 : 0xFF1E65F3);
+            case COLOR_WHITE -> 0xF5FFFFFF;
+            case COLOR_BLUE -> darkBg ? 0xFF6EA8FF : 0xFF1E65F3;
+            case COLOR_MINT -> darkBg ? 0xFF4EE080 : 0xFF168A42;
+            case COLOR_AMBER -> darkBg ? 0xFFFFC857 : 0xFFC77700;
+            case COLOR_CORAL -> darkBg ? 0xFFFF7A7A : 0xFFD9383A;
+            default ->
+                    onSolidPill
+                            ? 0xF5FFFFFF
+                            : (isSystemDarkTheme(context)
+                                    ? STATUS_BAR_LIGHT_TEXT
+                                    : STATUS_BAR_DARK_TEXT);
+        };
+    }
+
+    private static int systemColorOrDefault(Context context, int colorRes, int fallback) {
+        try {
+            return context.getColor(colorRes);
+        } catch (Throwable ignored) {
+            return fallback;
         }
-    }
-
-    public static boolean isShowSecondsEnabled(Context context) {
-        return ClockChipManager.getPrefs(context).getBoolean(KEY_SHOW_SECONDS, true);
-    }
-
-    public static void setShowSecondsEnabled(Context context, boolean enabled) {
-        ClockChipManager.getPrefs(context).edit().putBoolean(KEY_SHOW_SECONDS, enabled).apply();
-    }
-
-    public static boolean isSmallSecondsEnabled(Context context) {
-        return ClockChipManager.getPrefs(context).getBoolean(KEY_SMALL_SECONDS, false);
-    }
-
-    public static void setSmallSecondsEnabled(Context context, boolean enabled) {
-        ClockChipManager.getPrefs(context).edit().putBoolean(KEY_SMALL_SECONDS, enabled).apply();
-    }
-
-    public static boolean isLeadingZero12hEnabled(Context context) {
-        return ClockChipManager.getPrefs(context).getBoolean(KEY_LEADING_ZERO_12H, false);
-    }
-
-    public static void setLeadingZero12hEnabled(Context context, boolean enabled) {
-        ClockChipManager.getPrefs(context).edit().putBoolean(KEY_LEADING_ZERO_12H, enabled).apply();
-    }
-
-    public static int getAmPmStyle(Context context) {
-        if (!isShowAmPmEnabled(context)) return AMPM_HIDDEN;
-        return ClockChipManager.getPrefs(context).getBoolean(KEY_SMALL_AMPM, false)
-                ? AMPM_SMALL
-                : AMPM_NORMAL;
-    }
-
-    public static boolean setAmPmStyle(Context context, int style) {
-        ClockChipManager.getPrefs(context)
-                .edit()
-                .putBoolean(KEY_SMALL_AMPM, style == AMPM_SMALL)
-                .apply();
-        return setShowAmPmEnabled(context, style != AMPM_HIDDEN);
-    }
-
-    public static float getTextSizeDp(Context context) {
-        return clampTextSizeDp(
-                ClockChipManager.getPrefs(context)
-                        .getFloat(KEY_TEXT_SIZE_DP, DEFAULT_TEXT_SIZE_DP));
-    }
-
-    public static void setTextSizeDp(Context context, float dpVal) {
-        ClockChipManager.getPrefs(context)
-                .edit()
-                .putFloat(KEY_TEXT_SIZE_DP, clampTextSizeDp(dpVal))
-                .apply();
-    }
-
-    private static float clampTextSizeDp(float v) {
-        if (Float.isNaN(v)) return DEFAULT_TEXT_SIZE_DP;
-        return Math.max(
-                MIN_TEXT_SIZE_DP, Math.min(MAX_TEXT_SIZE_DP, Math.round(v * 2.0f) / 2.0f));
-    }
-
-    public static float getLeftGapDp(Context context) {
-        return clampGapDp(
-                ClockChipManager.getPrefs(context).getFloat(KEY_START_OFFSET_DP, 0.0f));
-    }
-
-    public static float getRightGapDp(Context context) {
-        return clampGapDp(ClockChipManager.getPrefs(context).getFloat(KEY_END_OFFSET_DP, 0.0f));
-    }
-
-    public static void setLeftGapDp(Context context, float dpVal) {
-        ClockChipManager.getPrefs(context)
-                .edit()
-                .putFloat(KEY_START_OFFSET_DP, clampGapDp(dpVal))
-                .apply();
-    }
-
-    public static void setRightGapDp(Context context, float dpVal) {
-        ClockChipManager.getPrefs(context)
-                .edit()
-                .putFloat(KEY_END_OFFSET_DP, clampGapDp(dpVal))
-                .apply();
-    }
-
-    private static float clampGapDp(float v) {
-        if (Float.isNaN(v)) return 0.0f;
-        return Math.max(MIN_GAP_DP, Math.min(MAX_GAP_DP, Math.round(v * 2.0f) / 2.0f));
     }
 
     private static LinkedHashSet<String> readBlacklistTokens(ContentResolver cr) {
@@ -472,9 +462,7 @@ public final class SamsungClockPrefs {
         if (readBlacklistTokens(cr).contains(TOKEN_SHOW_DATE)) return true;
         try {
             if (context.getResources().getConfiguration().smallestScreenWidthDp >= 600) {
-                if (ClockChipManager.getPrefs(context).getInt(KEY_TABLET_DATE_OVERRIDE, -1) == 0) {
-                    return false;
-                }
+                if (prefs(context).getInt(KEY_TABLET_DATE_OVERRIDE, -1) == 0) return false;
                 return Settings.System.getInt(cr, "status_bar_show_date", 0) == 1;
             }
         } catch (Exception ignored) {
@@ -483,10 +471,7 @@ public final class SamsungClockPrefs {
     }
 
     public static boolean setShowDateEnabled(Context context, boolean enabled) {
-        ClockChipManager.getPrefs(context)
-                .edit()
-                .putInt(KEY_TABLET_DATE_OVERRIDE, enabled ? 1 : 0)
-                .apply();
+        prefs(context).edit().putInt(KEY_TABLET_DATE_OVERRIDE, enabled ? 1 : 0).apply();
         if (context.getResources().getConfiguration().smallestScreenWidthDp >= 600) {
             try {
                 Settings.System.putInt(
@@ -539,22 +524,19 @@ public final class SamsungClockPrefs {
         if (!hasWriteSecureSettings(context)) return true;
         try {
             ContentResolver cr = context.getContentResolver();
-            if (Settings.Secure.getInt(cr, "quickstar_indicator_hide_ongoing_chip", 0) != 1) {
-                return false;
-            }
-            if (Settings.Secure.getInt(cr, "enable_notification_nowbar_test", 0) != 1) {
+            if (Settings.Secure.getInt(cr, "quickstar_indicator_hide_ongoing_chip", 0) != 1
+                    || Settings.Secure.getInt(cr, "enable_notification_nowbar_test", 0) != 1) {
                 return false;
             }
             LinkedHashSet<String> tokens = readBlacklistTokens(cr);
-            if (!inCall) {
-                return tokens.contains(TOKEN_MIDDLE_POS)
-                        && tokens.contains(TOKEN_CLOCK)
-                        && !tokens.contains(TOKEN_LEFT_POS)
-                        && !tokens.contains(TOKEN_RIGHT_POS);
-            }
-            return !tokens.contains(TOKEN_MIDDLE_POS)
-                    && !tokens.contains(TOKEN_RIGHT_POS)
-                    && !tokens.contains(TOKEN_CLOCK);
+            return !inCall
+                    ? (tokens.contains(TOKEN_MIDDLE_POS)
+                            && tokens.contains(TOKEN_CLOCK)
+                            && !tokens.contains(TOKEN_LEFT_POS)
+                            && !tokens.contains(TOKEN_RIGHT_POS))
+                    : (!tokens.contains(TOKEN_MIDDLE_POS)
+                            && !tokens.contains(TOKEN_RIGHT_POS)
+                            && !tokens.contains(TOKEN_CLOCK));
         } catch (Exception e) {
             return false;
         }
@@ -566,19 +548,16 @@ public final class SamsungClockPrefs {
         LinkedHashSet<String> tokens = new LinkedHashSet<>(before);
         snapshotOriginalClockStateIfNeeded(context, tokens);
         if (hideStockClock) {
-            // Combining middle_clock_position + clock collapses left_clock_container to GONE so
-            // OngoingActivityChip aligns flush with Samsung's left status bar clock origin.
+            // middle_clock_position + clock collapses left_clock_container to GONE.
             tokens.remove(TOKEN_LEFT_POS);
             tokens.remove(TOKEN_RIGHT_POS);
             tokens.add(TOKEN_MIDDLE_POS);
             tokens.add(TOKEN_CLOCK);
         } else {
-            // During active calls, re-enable Samsung's left stock clock so it stays left of ongoing_call_chip.
             tokens.remove(TOKEN_MIDDLE_POS);
             tokens.remove(TOKEN_RIGHT_POS);
             tokens.remove(TOKEN_CLOCK);
-            String origPos =
-                    ClockChipManager.getPrefs(context).getString(KEY_ORIG_CLOCK_POS, "none");
+            String origPos = prefs(context).getString(KEY_ORIG_CLOCK_POS, "none");
             if (TOKEN_LEFT_POS.equals(origPos)) tokens.add(TOKEN_LEFT_POS);
             else tokens.remove(TOKEN_LEFT_POS);
         }
@@ -587,29 +566,30 @@ public final class SamsungClockPrefs {
 
     private static void snapshotOriginalClockStateIfNeeded(
             Context context, LinkedHashSet<String> tokens) {
-        SharedPreferences prefs = ClockChipManager.getPrefs(context);
-        if (prefs.getBoolean(KEY_ORIG_SNAPSHOT_TAKEN, false)) return;
+        SharedPreferences p = prefs(context);
+        if (p.getBoolean(KEY_ORIG_SNAPSHOT_TAKEN, false)) return;
         String origPos = "none";
         if (tokens.contains(TOKEN_LEFT_POS)) origPos = TOKEN_LEFT_POS;
         else if (tokens.contains(TOKEN_RIGHT_POS)) origPos = TOKEN_RIGHT_POS;
         else if (tokens.contains(TOKEN_MIDDLE_POS) && !tokens.contains(TOKEN_CLOCK)) {
             origPos = TOKEN_MIDDLE_POS;
         }
-        boolean origHidden = tokens.contains(TOKEN_CLOCK) && !tokens.contains(TOKEN_MIDDLE_POS);
-        prefs.edit()
+        p.edit()
                 .putBoolean(KEY_ORIG_SNAPSHOT_TAKEN, true)
-                .putBoolean(KEY_ORIG_CLOCK_HIDDEN, origHidden)
+                .putBoolean(
+                        KEY_ORIG_CLOCK_HIDDEN,
+                        tokens.contains(TOKEN_CLOCK) && !tokens.contains(TOKEN_MIDDLE_POS))
                 .putString(KEY_ORIG_CLOCK_POS, origPos)
                 .apply();
     }
 
     public static boolean restoreOriginalClockState(Context context) {
         ContentResolver cr = context.getContentResolver();
-        SharedPreferences prefs = ClockChipManager.getPrefs(context);
+        SharedPreferences p = prefs(context);
         LinkedHashSet<String> before = readBlacklistTokens(cr);
         LinkedHashSet<String> tokens = new LinkedHashSet<>(before);
 
-        if (!prefs.getBoolean(KEY_ORIG_SNAPSHOT_TAKEN, false)) {
+        if (!p.getBoolean(KEY_ORIG_SNAPSHOT_TAKEN, false)) {
             if (tokens.contains(TOKEN_MIDDLE_POS) && tokens.contains(TOKEN_CLOCK)) {
                 tokens.remove(TOKEN_MIDDLE_POS);
                 tokens.remove(TOKEN_CLOCK);
@@ -618,8 +598,8 @@ public final class SamsungClockPrefs {
             return false;
         }
 
-        boolean origHidden = prefs.getBoolean(KEY_ORIG_CLOCK_HIDDEN, false);
-        String origPos = prefs.getString(KEY_ORIG_CLOCK_POS, "none");
+        boolean origHidden = p.getBoolean(KEY_ORIG_CLOCK_HIDDEN, false);
+        String origPos = p.getString(KEY_ORIG_CLOCK_POS, "none");
 
         tokens.remove(TOKEN_LEFT_POS);
         tokens.remove(TOKEN_MIDDLE_POS);
@@ -633,18 +613,13 @@ public final class SamsungClockPrefs {
             tokens.add(origPos);
         }
         boolean changed = writeBlacklistTokensIfChanged(cr, before, tokens);
-        prefs.edit()
+        p.edit()
                 .remove(KEY_ORIG_SNAPSHOT_TAKEN)
                 .remove(KEY_ORIG_CLOCK_HIDDEN)
                 .remove(KEY_ORIG_CLOCK_POS)
                 .remove(KEY_TABLET_DATE_OVERRIDE)
                 .apply();
         return changed;
-    }
-
-    public static String buildTimePattern(
-            Locale locale, boolean is24Hour, boolean showAmPm, boolean withSeconds) {
-        return buildTimePattern(locale, is24Hour, showAmPm, withSeconds, false);
     }
 
     public static String buildTimePattern(
@@ -718,6 +693,10 @@ public final class SamsungClockPrefs {
         return sb.toString().trim();
     }
 
+    private static boolean isSpaceChar(char c) {
+        return Character.isWhitespace(c) || c == '\u202f' || c == '\u00a0';
+    }
+
     private static CharSequence applyTimeSubSpans(
             String pattern, boolean smallSeconds, boolean smallAmPm) {
         if (!smallSeconds && !smallAmPm) return pattern;
@@ -749,7 +728,6 @@ public final class SamsungClockPrefs {
             } else if (!inQuote && smallSeconds && c == 's') {
                 int start = i;
                 while (i + 1 < len && pattern.charAt(i + 1) == 's') i++;
-                int end = i + 1;
                 if (start > 0
                         && (pattern.charAt(start - 1) == ':' || pattern.charAt(start - 1) == '.')) {
                     start--;
@@ -757,7 +735,7 @@ public final class SamsungClockPrefs {
                 ssb.setSpan(
                         new RelativeSizeSpan(0.75f),
                         start,
-                        end,
+                        i + 1,
                         Spanned.SPAN_INCLUSIVE_INCLUSIVE);
             } else if (!inQuote && smallAmPm && c == 'a') {
                 int start = i;
@@ -772,45 +750,26 @@ public final class SamsungClockPrefs {
         return ssb;
     }
 
-    private static boolean isSpaceChar(char c) {
-        return Character.isWhitespace(c) || c == '\u202f' || c == '\u00a0';
-    }
-
     public static String buildQuickStarDatePattern(Locale locale, int quickStarDateFormat) {
-        switch (quickStarDateFormat) {
-            case 1:
-                return DateFormat.getBestDateTimePattern(locale, "Md").trim();
-            case 2:
-                return DateFormat.getBestDateTimePattern(locale, "MMMd").trim();
-            case 3:
-                return DateFormat.getBestDateTimePattern(locale, "EEEd").trim();
-            case 4:
-                return DateFormat.getBestDateTimePattern(
-                                locale, "ja".equals(locale.getLanguage()) ? "EEEE" : "EEE")
-                        .trim();
-            case 5:
-                return ("ko".equals(locale.getLanguage()) || Locale.KOREA.equals(locale))
-                        ? "M/d (E)"
-                        : DateFormat.getBestDateTimePattern(locale, "EEE, M d").trim();
-            case 0:
-            default:
-                return DateFormat.getBestDateTimePattern(locale, "EEE, MMM d").trim();
-        }
+        return switch (quickStarDateFormat) {
+            case 1 -> DateFormat.getBestDateTimePattern(locale, "Md").trim();
+            case 2 -> DateFormat.getBestDateTimePattern(locale, "MMMd").trim();
+            case 3 -> DateFormat.getBestDateTimePattern(locale, "EEEd").trim();
+            case 4 ->
+                    DateFormat.getBestDateTimePattern(
+                                    locale, "ja".equals(locale.getLanguage()) ? "EEEE" : "EEE")
+                            .trim();
+            case 5 ->
+                    ("ko".equals(locale.getLanguage()) || Locale.KOREA.equals(locale))
+                            ? "M/d (E)"
+                            : DateFormat.getBestDateTimePattern(locale, "EEE, M d").trim();
+            default -> DateFormat.getBestDateTimePattern(locale, "EEE, MMM d").trim();
+        };
     }
 
     public static String formatDatePreview(Locale locale, int quickStarDateFormat, Date date) {
         return DateFormat.format(buildQuickStarDatePattern(locale, quickStarDateFormat), date)
                 .toString();
-    }
-
-    public static int getDatePosition(Context context) {
-        int pos = ClockChipManager.getPrefs(context).getInt(KEY_DATE_POSITION, DATE_POS_AFTER);
-        return (pos >= DATE_POS_AFTER && pos <= DATE_POS_ABOVE) ? pos : DATE_POS_AFTER;
-    }
-
-    public static void setDatePosition(Context context, int pos) {
-        int clamped = (pos >= DATE_POS_AFTER && pos <= DATE_POS_ABOVE) ? pos : DATE_POS_AFTER;
-        ClockChipManager.getPrefs(context).edit().putInt(KEY_DATE_POSITION, clamped).apply();
     }
 
     private static String combineTimeAndDatePattern(
@@ -826,8 +785,7 @@ public final class SamsungClockPrefs {
         int offset = 0;
         for (CharSequence p : parts) {
             if (p instanceof Spanned sp) {
-                Object[] spans = sp.getSpans(0, sp.length(), Object.class);
-                for (Object span : spans) {
+                for (Object span : sp.getSpans(0, sp.length(), Object.class)) {
                     out.setSpan(
                             span,
                             offset + sp.getSpanStart(span),
@@ -840,77 +798,50 @@ public final class SamsungClockPrefs {
         return out;
     }
 
-    private static CharSequence combineStyledTimeAndDate(
+    private static CharSequence buildStyledFormat(
             CharSequence styledTime,
             String datePattern,
             int datePos,
             String inlineSep,
-            boolean isRtl) {
-        if (datePattern.isEmpty()) return styledTime;
-        if (datePos == DATE_POS_BELOW || datePos == DATE_POS_ABOVE) {
+            boolean isRtl,
+            int fontStyle) {
+        CharSequence combined;
+        if (datePattern.isEmpty()) {
+            combined = styledTime;
+        } else if (datePos == DATE_POS_BELOW || datePos == DATE_POS_ABOVE) {
             SpannableStringBuilder scaledDate = new SpannableStringBuilder(datePattern);
-            scaledDate.setSpan(
-                    new RelativeSizeSpan(0.76f),
-                    0,
-                    scaledDate.length(),
-                    Spanned.SPAN_INCLUSIVE_INCLUSIVE);
-            return datePos == DATE_POS_BELOW
-                    ? concatSpanned(styledTime, "\n", scaledDate)
-                    : concatSpanned(scaledDate, "\n", styledTime);
+            spanAll(scaledDate, new RelativeSizeSpan(0.76f));
+            combined =
+                    datePos == DATE_POS_BELOW
+                            ? concatSpanned(styledTime, "\n", scaledDate)
+                            : concatSpanned(scaledDate, "\n", styledTime);
+        } else {
+            boolean dateFirst = (datePos == DATE_POS_BEFORE) != isRtl;
+            combined =
+                    dateFirst
+                            ? concatSpanned(datePattern, inlineSep, styledTime)
+                            : concatSpanned(styledTime, inlineSep, datePattern);
         }
-        boolean dateFirst = (datePos == DATE_POS_BEFORE) != isRtl;
-        return dateFirst
-                ? concatSpanned(datePattern, inlineSep, styledTime)
-                : concatSpanned(styledTime, inlineSep, datePattern);
-    }
-
-    private static CharSequence applyFontStyleSpans(CharSequence seq, int fontStyle) {
-        if (fontStyle == FONT_DEFAULT || seq.length() == 0) return seq;
-        SpannableStringBuilder out = concatSpanned(seq);
-        int len = out.length();
+        if (fontStyle == FONT_DEFAULT || combined.length() == 0) return combined;
+        SpannableStringBuilder out = concatSpanned(combined);
         switch (fontStyle) {
-            case FONT_REGULAR:
-                out.setSpan(
-                        new StyleSpan(Typeface.NORMAL, -200),
-                        0,
-                        len,
-                        Spanned.SPAN_INCLUSIVE_INCLUSIVE);
-                break;
-            case FONT_BOLD:
-                out.setSpan(
-                        new StyleSpan(Typeface.BOLD, 150),
-                        0,
-                        len,
-                        Spanned.SPAN_INCLUSIVE_INCLUSIVE);
-                break;
-            case FONT_MONOSPACE:
-                out.setSpan(
-                        new TypefaceSpan("monospace"),
-                        0,
-                        len,
-                        Spanned.SPAN_INCLUSIVE_INCLUSIVE);
-                out.setSpan(
-                        new StyleSpan(Typeface.NORMAL, -200),
-                        0,
-                        len,
-                        Spanned.SPAN_INCLUSIVE_INCLUSIVE);
-                break;
-            case FONT_SERIF:
-                out.setSpan(
-                        new TypefaceSpan("serif"),
-                        0,
-                        len,
-                        Spanned.SPAN_INCLUSIVE_INCLUSIVE);
-                out.setSpan(
-                        new StyleSpan(Typeface.NORMAL, -150),
-                        0,
-                        len,
-                        Spanned.SPAN_INCLUSIVE_INCLUSIVE);
-                break;
-            default:
-                break;
+            case FONT_REGULAR -> spanAll(out, new StyleSpan(Typeface.NORMAL, -200));
+            case FONT_BOLD -> spanAll(out, new StyleSpan(Typeface.BOLD, 150));
+            case FONT_MONOSPACE -> {
+                spanAll(out, new TypefaceSpan("monospace"));
+                spanAll(out, new StyleSpan(Typeface.NORMAL, -200));
+            }
+            case FONT_SERIF -> {
+                spanAll(out, new TypefaceSpan("serif"));
+                spanAll(out, new StyleSpan(Typeface.NORMAL, -150));
+            }
+            default -> {}
         }
         return out;
+    }
+
+    private static void spanAll(SpannableStringBuilder ssb, Object span) {
+        ssb.setSpan(span, 0, ssb.length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE);
     }
 
     public static ClockSpec buildClockSpec(Context context) {
@@ -923,10 +854,8 @@ public final class SamsungClockPrefs {
         boolean smallSec = showSec && isSmallSecondsEnabled(context);
         int amPmStyle = getAmPmStyle(context);
         boolean showAmPm = amPmStyle != AMPM_HIDDEN;
-        boolean smallAmPm = amPmStyle == AMPM_SMALL;
         boolean pad12h = isLeadingZero12hEnabled(context);
         boolean showDate = isShowDateEnabled(context);
-        int dateFmt = getQuickStarDateFormat(context);
         int datePos = showDate ? getDatePosition(context) : DATE_POS_AFTER;
         boolean stacked =
                 showDate && (datePos == DATE_POS_BELOW || datePos == DATE_POS_ABOVE);
@@ -944,60 +873,41 @@ public final class SamsungClockPrefs {
         String time12 = buildTimePattern(locale, false, showAmPm, showSec, pad12h);
         String stockTime24 = buildTimePattern(locale, true, false, false, false);
         String stockTime12 = buildTimePattern(locale, false, showAmPm, false, false);
-        String datePattern = showDate ? buildQuickStarDatePattern(locale, dateFmt) : "";
+        String datePattern =
+                showDate ? buildQuickStarDatePattern(locale, getQuickStarDateFormat(context)) : "";
 
-        float baseStartDp = (chipBgColor != 0) ? 0.0f : BASE_SEAMLESS_START_DP;
-        float baseEndDp = (chipBgColor != 0) ? 0.0f : BASE_SEAMLESS_END_DP;
-        float rawStartDp = baseStartDp + getLeftGapDp(context);
-        float rawEndDp = baseEndDp + getRightGapDp(context);
+        float baseEdgeDp = (chipBgColor != 0) ? 0.0f : BASE_SEAMLESS_START_DP;
+        float rawStartDp = baseEdgeDp + getLeftGapDp(context);
+        float rawEndDp = ((chipBgColor != 0) ? 0.0f : BASE_SEAMLESS_END_DP) + getRightGapDp(context);
         float startMarginDp = Math.min(0f, rawStartDp);
         float padStartDp = Math.max(0f, rawStartDp);
         float endMarginDp = Math.min(0f, rawEndDp);
         float padEndDp = Math.max(0f, rawEndDp);
 
         CharSequence styled24 = applyTimeSubSpans(time24, smallSec, false);
-        CharSequence styled12 = applyTimeSubSpans(time12, smallSec, smallAmPm);
+        CharSequence styled12 = applyTimeSubSpans(time12, smallSec, amPmStyle == AMPM_SMALL);
 
         String sep = "  ";
-        CharSequence fmt24 =
-                applyFontStyleSpans(
-                        combineStyledTimeAndDate(styled24, datePattern, datePos, sep, isRtl),
-                        fontStyle);
-        CharSequence fmt12 =
-                applyFontStyleSpans(
-                        combineStyledTimeAndDate(styled12, datePattern, datePos, sep, isRtl),
-                        fontStyle);
+        CharSequence fmt24 = buildStyledFormat(styled24, datePattern, datePos, sep, isRtl, fontStyle);
+        CharSequence fmt12 = buildStyledFormat(styled12, datePattern, datePos, sep, isRtl, fontStyle);
         CharSequence sampleText = DateFormat.format(is24h ? fmt24 : fmt12, now);
 
         float density = context.getResources().getDisplayMetrics().density;
         float baseSizeDp = getTextSizeDp(context);
         float textSizeDp =
-                stacked
-                        ? Math.max(9.0f, Math.round(baseSizeDp * 0.78f * 10f) / 10f)
-                        : baseSizeDp;
+                stacked ? Math.max(9.0f, Math.round(baseSizeDp * 0.78f * 10f) / 10f) : baseSizeDp;
         float minFloorDp = stacked ? 8.5f : MIN_TEXT_SIZE_DP;
-        float measuredPx = measureTextPx(context, sampleText, textSizeDp);
         float extraDp =
-                CUSTOM_CHIP_SIDE_PAD_TOTAL_DP
-                        + padStartDp
-                        + padEndDp
-                        + startMarginDp
-                        + endMarginDp;
+                CUSTOM_CHIP_SIDE_PAD_TOTAL_DP + padStartDp + padEndDp + startMarginDp + endMarginDp;
         float maxTextWidthDp = Math.max(64.0f, MAX_USABLE_CHIP_DP - extraDp);
+
+        float measuredPx = measureTextPx(context, sampleText, textSizeDp);
         float measuredDp = (measuredPx / density) + 2.0f;
         if (measuredDp > maxTextWidthDp) {
             if (showDate && !stacked) {
                 sep = " ";
-                fmt24 =
-                        applyFontStyleSpans(
-                                combineStyledTimeAndDate(
-                                        styled24, datePattern, datePos, sep, isRtl),
-                                fontStyle);
-                fmt12 =
-                        applyFontStyleSpans(
-                                combineStyledTimeAndDate(
-                                        styled12, datePattern, datePos, sep, isRtl),
-                                fontStyle);
+                fmt24 = buildStyledFormat(styled24, datePattern, datePos, sep, isRtl, fontStyle);
+                fmt12 = buildStyledFormat(styled12, datePattern, datePos, sep, isRtl, fontStyle);
                 sampleText = DateFormat.format(is24h ? fmt24 : fmt12, now);
                 measuredPx = measureTextPx(context, sampleText, textSizeDp);
                 measuredDp = (measuredPx / density) + 2.0f;
@@ -1033,9 +943,7 @@ public final class SamsungClockPrefs {
         synchronized (FONT_CACHE) {
             Typeface cached = FONT_CACHE.get(weight);
             if (cached != null) return cached;
-            if (sBaseSecFont == null) {
-                sBaseSecFont = Typeface.create("sec", Typeface.NORMAL);
-            }
+            if (sBaseSecFont == null) sBaseSecFont = Typeface.create("sec", Typeface.NORMAL);
             Typeface created = Typeface.create(sBaseSecFont, weight, false);
             FONT_CACHE.put(weight, created);
             return created;
@@ -1062,51 +970,30 @@ public final class SamsungClockPrefs {
         if (h12 == 0) h12 = 12;
         boolean is24h = is24Hour(context);
         int pillStyle = getPillStyle(context);
-        return (ClockChipManager.isEnabled(context) ? 1 : 0)
-                + "|"
-                + (isShowSecondsEnabled(context) ? 1 : 0)
-                + "|"
-                + (isSmallSecondsEnabled(context) ? 1 : 0)
-                + "|"
-                + activeLocale(context).toLanguageTag()
-                + "|"
-                + context.getResources().getConfiguration().getLayoutDirection()
-                + "|"
-                + (is24h ? 1 : 0)
-                + "|"
-                + (isLeadingZero12hEnabled(context) ? 1 : 0)
-                + "|"
-                + (isShowDateEnabled(context) ? 1 : 0)
-                + "|"
-                + getQuickStarDateFormat(context)
-                + "|"
-                + getDatePosition(context)
-                + "|"
-                + getAmPmStyle(context)
-                + "|"
-                + getFontStyle(context)
-                + "|"
-                + pillStyle
-                + "|"
-                + getTapAction(context)
-                + "|"
-                + Integer.toHexString(resolveTextColor(context, pillStyle))
-                + "|"
-                + Integer.toHexString(resolveChipBgColor(context, pillStyle))
-                + "|"
-                + getTextSizeDp(context)
-                + "|"
-                + getLeftGapDp(context)
-                + "|"
-                + getRightGapDp(context)
-                + "|"
-                + cal.get(Calendar.YEAR)
-                + "-"
-                + cal.get(Calendar.DAY_OF_YEAR)
-                + "|"
-                + ((!is24h && h12 >= 10) ? 1 : 0)
-                + "|"
-                + (isAnyCallActive(context) ? 1 : 0);
+        return String.join(
+                "|",
+                ClockChipManager.isEnabled(context) ? "1" : "0",
+                isShowSecondsEnabled(context) ? "1" : "0",
+                isSmallSecondsEnabled(context) ? "1" : "0",
+                activeLocale(context).toLanguageTag(),
+                String.valueOf(context.getResources().getConfiguration().getLayoutDirection()),
+                is24h ? "1" : "0",
+                isLeadingZero12hEnabled(context) ? "1" : "0",
+                isShowDateEnabled(context) ? "1" : "0",
+                String.valueOf(getQuickStarDateFormat(context)),
+                String.valueOf(getDatePosition(context)),
+                String.valueOf(getAmPmStyle(context)),
+                String.valueOf(getFontStyle(context)),
+                String.valueOf(pillStyle),
+                String.valueOf(getTapAction(context)),
+                Integer.toHexString(resolveTextColor(context, pillStyle)),
+                Integer.toHexString(resolveChipBgColor(context, pillStyle)),
+                String.valueOf(getTextSizeDp(context)),
+                String.valueOf(getLeftGapDp(context)),
+                String.valueOf(getRightGapDp(context)),
+                cal.get(Calendar.YEAR) + "-" + cal.get(Calendar.DAY_OF_YEAR),
+                (!is24h && h12 >= 10) ? "1" : "0",
+                isAnyCallActive(context) ? "1" : "0");
     }
 
     public static long computeMillisUntilNextClockBoundary(boolean is24Hour) {

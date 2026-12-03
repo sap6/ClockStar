@@ -13,6 +13,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -34,11 +35,29 @@ public final class ClockChipManager {
     public static final String NOTIF_TAG = "clock_sec";
     public static final int NOTIF_ID = 7701;
 
-    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    private static final String[] TAP_BTN_LABELS = {"Clock", "Calendar", "Settings"};
+    private static final String[] TAP_SUBTITLES = {
+        "Tap to open Clock", "Tap to open Calendar", "Tap to open ClockStar"
+    };
+    private static final String[] CLOCK_PKGS = {
+        "com.sec.android.app.clockpackage", "com.google.android.deskclock"
+    };
+    private static final String[] CALENDAR_PKGS = {
+        "com.samsung.android.calendar", "com.google.android.calendar"
+    };
+
+    private static Handler sMainHandler;
     private static Runnable sPendingFollowUp;
     private static Runnable sPendingCompletion;
 
     private ClockChipManager() {}
+
+    private static Handler mainHandler() {
+        if (sMainHandler == null) {
+            sMainHandler = new Handler(Looper.getMainLooper());
+        }
+        return sMainHandler;
+    }
 
     private static Context appContext(Context context) {
         Context app = context.getApplicationContext();
@@ -54,15 +73,24 @@ public final class ClockChipManager {
     }
 
     public static SharedPreferences getPrefs(Context context) {
-        Context storageCtx =
+        Context storage =
                 context.isDeviceProtectedStorage()
                         ? context
                         : context.createDeviceProtectedStorageContext();
-        return storageCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        return storage.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
     public static boolean isEnabled(Context context) {
         return getPrefs(context).getInt(KEY_MODE, 1) != 0;
+    }
+
+    public static boolean isStateSynced(Context context) {
+        boolean inCall = SamsungClockPrefs.isAnyCallActive(context);
+        String sig = SamsungClockPrefs.computeStateSignature(context);
+        String last = getPrefs(context).getString(SamsungClockPrefs.KEY_LAST_SIGNATURE, "");
+        return sig.equals(last)
+                && SamsungClockPrefs.isSecureStateHealthy(context, inCall)
+                && (inCall || isChipNotificationActive(context));
     }
 
     public static boolean isChipNotificationActive(Context context) {
@@ -72,9 +100,7 @@ public final class ClockChipManager {
             StatusBarNotification[] sbns = nm.getActiveNotifications();
             if (sbns != null) {
                 for (StatusBarNotification sbn : sbns) {
-                    if (sbn.getId() == NOTIF_ID && NOTIF_TAG.equals(sbn.getTag())) {
-                        return true;
-                    }
+                    if (sbn.getId() == NOTIF_ID && NOTIF_TAG.equals(sbn.getTag())) return true;
                 }
             }
         } catch (Throwable ignored) {
@@ -102,25 +128,12 @@ public final class ClockChipManager {
     public static void setEnabledAndApply(Context context, boolean enabled) {
         Context appCtx = appContext(context);
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            MAIN_HANDLER.post(() -> setEnabledAndApply(appCtx, enabled));
+            mainHandler().post(() -> setEnabledAndApply(appCtx, enabled));
             return;
         }
         cancelPendingFollowUp();
-        SharedPreferences prefs = getPrefs(appCtx);
-        if (enabled && !prefs.contains(KEY_ORIG_HIDE_OA)) {
-            int curShowOa =
-                    Settings.Secure.getInt(
-                            appCtx.getContentResolver(),
-                            "quickstar_indicator_hide_ongoing_chip",
-                            1);
-            prefs.edit().putInt(KEY_ORIG_HIDE_OA, curShowOa).apply();
-        }
-        prefs.edit().putInt(KEY_MODE, enabled ? 1 : 0).apply();
-        NotificationManager nm = appCtx.getSystemService(NotificationManager.class);
-        if (nm != null) {
-            nm.cancel(NOTIF_ID);
-            nm.cancel(NOTIF_TAG, NOTIF_ID);
-        }
+        getPrefs(appCtx).edit().putInt(KEY_MODE, enabled ? 1 : 0).apply();
+        cancelChipNotifications(appCtx.getSystemService(NotificationManager.class));
         if (!enabled) {
             applyOnMain(appCtx, null);
         } else {
@@ -129,18 +142,25 @@ public final class ClockChipManager {
                         sPendingFollowUp = null;
                         applyOnMain(appCtx, null);
                     };
-            MAIN_HANDLER.postDelayed(sPendingFollowUp, 120L);
+            mainHandler().postDelayed(sPendingFollowUp, 120L);
         }
     }
 
     private static void cancelPendingFollowUp() {
-        if (sPendingFollowUp != null) {
-            MAIN_HANDLER.removeCallbacks(sPendingFollowUp);
+        if (sPendingFollowUp != null && sMainHandler != null) {
+            sMainHandler.removeCallbacks(sPendingFollowUp);
             sPendingFollowUp = null;
         }
         Runnable prev = sPendingCompletion;
         sPendingCompletion = null;
         runSafely(prev);
+    }
+
+    private static void cancelChipNotifications(NotificationManager nm) {
+        if (nm != null) {
+            nm.cancel(NOTIF_ID);
+            nm.cancel(NOTIF_TAG, NOTIF_ID);
+        }
     }
 
     public static void apply(Context context) {
@@ -150,7 +170,7 @@ public final class ClockChipManager {
     public static void apply(Context context, Runnable onComplete) {
         Context appCtx = appContext(context);
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            MAIN_HANDLER.post(() -> applyOnMain(appCtx, onComplete));
+            mainHandler().post(() -> applyOnMain(appCtx, onComplete));
             return;
         }
         applyOnMain(appCtx, onComplete);
@@ -176,8 +196,7 @@ public final class ClockChipManager {
 
         if (!enabled) {
             cancelPendingFollowUp();
-            nm.cancel(NOTIF_ID);
-            nm.cancel(NOTIF_TAG, NOTIF_ID);
+            cancelChipNotifications(nm);
             SettingsSyncJobService.cancelAll(appCtx);
             runSafely(onComplete);
             return;
@@ -188,8 +207,7 @@ public final class ClockChipManager {
 
         if (inCall) {
             cancelPendingFollowUp();
-            nm.cancel(NOTIF_ID);
-            nm.cancel(NOTIF_TAG, NOTIF_ID);
+            cancelChipNotifications(nm);
             if (SamsungClockPrefs.isOnlyAudioCallModeTearDown(appCtx)) {
                 SettingsSyncJobService.scheduleCallSettleIfUnderLimit(appCtx, 650L);
             } else {
@@ -212,11 +230,11 @@ public final class ClockChipManager {
         int padLeftPx = isRtl ? padEndPx : padStartPx;
         int padRightPx = isRtl ? padStartPx : padEndPx;
 
-        int chipLayout =
-                spec.stacked ? R.layout.chip_clock_stacked : R.layout.chip_clock_seamless;
-        RemoteViews chipRv = new RemoteViews(appCtx.getPackageName(), chipLayout);
-        // setMinWidth gives OngoingChipLayoutResolver the exact detached width without writing
-        // static text that would flash during Now Bar reapply().
+        RemoteViews chipRv =
+                new RemoteViews(
+                        appCtx.getPackageName(),
+                        spec.stacked ? R.layout.chip_clock_stacked : R.layout.chip_clock_seamless);
+        // setMinWidth gives OngoingChipLayoutResolver the detached width without static text.
         chipRv.setInt(
                 R.id.status_bar_seconds_clock,
                 "setMinWidth",
@@ -240,29 +258,15 @@ public final class ClockChipManager {
 
         int tapAction = SamsungClockPrefs.getTapAction(appCtx);
         PendingIntent tapPi = buildTapPendingIntent(appCtx, tapAction);
-        String btnLabel =
-                tapAction == SamsungClockPrefs.TAP_ACTION_CALENDAR
-                        ? "Calendar"
-                        : (tapAction == SamsungClockPrefs.TAP_ACTION_SETTINGS
-                                ? "Settings"
-                                : "Clock");
-        String tapSubtitle =
-                tapAction == SamsungClockPrefs.TAP_ACTION_CALENDAR
-                        ? "Tap to open Calendar"
-                        : (tapAction == SamsungClockPrefs.TAP_ACTION_SETTINGS
-                                ? "Tap to open ClockStar"
-                                : "Tap to open Clock");
+        String tapSubtitle = TAP_SUBTITLES[tapAction];
 
-        // Wakes BootReceiver immediately if the user swipes the stacked Now Bar card away.
-        Intent deleteIntent =
-                new Intent(appCtx, BootReceiver.class)
-                        .setAction(ACTION_CHIP_DISMISSED)
-                        .addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
         PendingIntent deletePi =
                 PendingIntent.getBroadcast(
                         appCtx,
                         7702,
-                        deleteIntent,
+                        new Intent(appCtx, BootReceiver.class)
+                                .setAction(ACTION_CHIP_DISMISSED)
+                                .addFlags(Intent.FLAG_RECEIVER_FOREGROUND),
                         PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
         RemoteViews cardRv = new RemoteViews(appCtx.getPackageName(), R.layout.card_clock_expanded);
@@ -270,7 +274,7 @@ public final class ClockChipManager {
         cardRv.setCharSequence(R.id.card_live_time, "setFormat12Hour", spec.cardTime12);
         cardRv.setCharSequence(R.id.card_live_date, "setFormat24Hour", spec.cardDatePattern);
         cardRv.setCharSequence(R.id.card_live_date, "setFormat12Hour", spec.cardDatePattern);
-        cardRv.setTextViewText(R.id.card_open_clock_btn, btnLabel);
+        cardRv.setTextViewText(R.id.card_open_clock_btn, TAP_BTN_LABELS[tapAction]);
         cardRv.setOnClickPendingIntent(R.id.card_clock_root, tapPi);
         cardRv.setOnClickPendingIntent(R.id.card_open_clock_btn, tapPi);
 
@@ -321,14 +325,13 @@ public final class ClockChipManager {
                         runSafely(done);
                     }
                 };
-        MAIN_HANDLER.postDelayed(sPendingFollowUp, 420L);
+        mainHandler().postDelayed(sPendingFollowUp, 420L);
     }
 
     @SuppressWarnings("deprecation")
     private static PendingIntent buildTapPendingIntent(Context context, int tapAction) {
-        Intent intent = buildTapActionIntent(context, tapAction);
         int balMode =
-                android.os.Build.VERSION.SDK_INT >= 36
+                Build.VERSION.SDK_INT >= 36
                         ? ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS
                         : ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED;
         Bundle options =
@@ -338,7 +341,7 @@ public final class ClockChipManager {
         return PendingIntent.getActivity(
                 context,
                 7710 + tapAction,
-                intent,
+                buildTapActionIntent(context, tapAction),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE,
                 options);
     }
@@ -349,23 +352,23 @@ public final class ClockChipManager {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         }
         if (tapAction == SamsungClockPrefs.TAP_ACTION_CALENDAR) {
-            return buildOpenCalendarIntent(context);
+            return resolveAppIntent(
+                    context,
+                    CALENDAR_PKGS,
+                    Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR));
         }
-        return buildOpenClockIntent(context);
+        return resolveAppIntent(context, CLOCK_PKGS, new Intent(AlarmClock.ACTION_SHOW_ALARMS));
     }
 
-    public static Intent buildOpenCalendarIntent(Context context) {
+    private static Intent resolveAppIntent(
+            Context context, String[] preferredPkgs, Intent fallbackActionIntent) {
         try {
             PackageManager pm = context.getPackageManager();
             PackageManager.ResolveInfoFlags flags =
                     PackageManager.ResolveInfoFlags.of(
                             PackageManager.MATCH_DIRECT_BOOT_AWARE
                                     | PackageManager.MATCH_DIRECT_BOOT_UNAWARE);
-
-            for (String pkg :
-                    new String[] {
-                        "com.samsung.android.calendar", "com.google.android.calendar"
-                    }) {
+            for (String pkg : preferredPkgs) {
                 Intent launcher =
                         new Intent(Intent.ACTION_MAIN)
                                 .addCategory(Intent.CATEGORY_LAUNCHER)
@@ -381,60 +384,21 @@ public final class ClockChipManager {
                                             | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
                 }
             }
-
-            Intent selector =
-                    Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR);
-            List<ResolveInfo> calMatches = pm.queryIntentActivities(selector, flags);
-            if (!calMatches.isEmpty() && calMatches.get(0).activityInfo != null) {
-                ActivityInfo ai = calMatches.get(0).activityInfo;
-                return new Intent(Intent.ACTION_MAIN)
-                        .addCategory(Intent.CATEGORY_LAUNCHER)
-                        .setComponent(new ComponentName(ai.packageName, ai.name))
-                        .addFlags(
-                                Intent.FLAG_ACTIVITY_NEW_TASK
-                                        | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-            }
-            return selector.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        } catch (Throwable ignored) {
-        }
-        return new Intent(Settings.ACTION_DATE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-    }
-
-    public static Intent buildOpenClockIntent(Context context) {
-        try {
-            PackageManager pm = context.getPackageManager();
-            PackageManager.ResolveInfoFlags flags =
-                    PackageManager.ResolveInfoFlags.of(
-                            PackageManager.MATCH_DIRECT_BOOT_AWARE
-                                    | PackageManager.MATCH_DIRECT_BOOT_UNAWARE);
-
-            for (String pkg :
-                    new String[] {
-                        "com.sec.android.app.clockpackage", "com.google.android.deskclock"
-                    }) {
-                Intent launcher =
-                        new Intent(Intent.ACTION_MAIN)
-                                .addCategory(Intent.CATEGORY_LAUNCHER)
-                                .setPackage(pkg);
-                List<ResolveInfo> matches = pm.queryIntentActivities(launcher, flags);
-                if (!matches.isEmpty() && matches.get(0).activityInfo != null) {
-                    ActivityInfo ai = matches.get(0).activityInfo;
-                    return new Intent(Intent.ACTION_MAIN)
-                            .addCategory(Intent.CATEGORY_LAUNCHER)
-                            .setComponent(new ComponentName(ai.packageName, ai.name))
+            List<ResolveInfo> fbMatches = pm.queryIntentActivities(fallbackActionIntent, flags);
+            if (!fbMatches.isEmpty() && fbMatches.get(0).activityInfo != null) {
+                ActivityInfo ai = fbMatches.get(0).activityInfo;
+                boolean isMain = Intent.ACTION_MAIN.equals(fallbackActionIntent.getAction());
+                Intent resolved =
+                        new Intent(fallbackActionIntent.getAction())
+                                .setComponent(new ComponentName(ai.packageName, ai.name));
+                if (isMain) {
+                    return resolved.addCategory(Intent.CATEGORY_LAUNCHER)
                             .addFlags(
                                     Intent.FLAG_ACTIVITY_NEW_TASK
                                             | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
                 }
-            }
-
-            Intent alarms = new Intent(AlarmClock.ACTION_SHOW_ALARMS);
-            List<ResolveInfo> alarmMatches = pm.queryIntentActivities(alarms, flags);
-            if (!alarmMatches.isEmpty() && alarmMatches.get(0).activityInfo != null) {
-                ActivityInfo ai = alarmMatches.get(0).activityInfo;
-                return new Intent(AlarmClock.ACTION_SHOW_ALARMS)
-                        .setComponent(new ComponentName(ai.packageName, ai.name))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                return resolved.addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             }
         } catch (Throwable ignored) {
         }
@@ -446,22 +410,17 @@ public final class ClockChipManager {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             cancelPendingFollowUp();
         } else {
-            MAIN_HANDLER.post(ClockChipManager::cancelPendingFollowUp);
+            mainHandler().post(ClockChipManager::cancelPendingFollowUp);
         }
-        SharedPreferences prefs = getPrefs(appCtx);
-        prefs.edit().putInt(KEY_MODE, 0).apply();
+        getPrefs(appCtx).edit().putInt(KEY_MODE, 0).apply();
         applySecureSettings(appCtx, false, false, true);
         SettingsSyncJobService.cancelAll(appCtx);
-        NotificationManager nm = appCtx.getSystemService(NotificationManager.class);
-        if (nm != null) {
-            nm.cancel(NOTIF_ID);
-            nm.cancel(NOTIF_TAG, NOTIF_ID);
-        }
+        cancelChipNotifications(appCtx.getSystemService(NotificationManager.class));
     }
 
     private static boolean putSecureIntIfChanged(ContentResolver cr, String key, int value) {
-        if (Settings.Secure.getInt(cr, key, Integer.MIN_VALUE) == value) return false;
-        return Settings.Secure.putInt(cr, key, value);
+        return Settings.Secure.getInt(cr, key, Integer.MIN_VALUE) != value
+                && Settings.Secure.putInt(cr, key, value);
     }
 
     private static boolean applySecureSettings(

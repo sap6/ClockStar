@@ -2,26 +2,17 @@
 set -euo pipefail
 
 PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [ -n "${ANDROID_SDK_ROOT:-}" ]; then
-  SDK="$ANDROID_SDK_ROOT"
-elif [ -n "${ANDROID_HOME:-}" ]; then
-  SDK="$ANDROID_HOME"
-elif [ -d "$HOME/Android/Sdk" ]; then
-  SDK="$HOME/Android/Sdk"
-else
-  SDK="/opt/android-sdk"
-fi
+SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$([ -d "$HOME/Android/Sdk" ] && echo "$HOME/Android/Sdk" || echo "/opt/android-sdk")}}"
 BT="$(ls -d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -n 1)"
 PLATFORM="$SDK/platforms/android-36/android.jar"
 if [ -z "${JAVA_HOME:-}" ]; then
-  if command -v javac >/dev/null 2>&1; then
-    JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
-  else
-    JAVA_HOME="$(ls -d "$HOME"/.gradle/jdks/* 2>/dev/null | head -n 1 || true)"
-  fi
+  JAVAC_BIN="$(command -v javac 2>/dev/null || true)"
+  [ -n "$JAVAC_BIN" ] || JAVAC_BIN="$(ls "$HOME"/.gradle/jdks/*/bin/javac 2>/dev/null | head -n 1 || true)"
+  [ -n "$JAVAC_BIN" ] || { echo "javac not found; set JAVA_HOME" >&2; exit 1; }
+  JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$JAVAC_BIN")")")"
 fi
 VERSION="$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$PROJ/AndroidManifest.xml")"
-APK_OUT="dist/ClockStar-v${VERSION:-1.0.0}.apk"
+APK_OUT="dist/clockstar-v${VERSION:-1.0.0}.apk"
 
 cd "$PROJ"
 rm -rf build dist
@@ -38,10 +29,7 @@ fi
 LIB_CP="$PLATFORM"
 LIB_JARS=()
 for j in "$PROJ"/libs/*.jar; do
-  if [ -f "$j" ]; then
-    LIB_CP="$LIB_CP:$j"
-    LIB_JARS+=("$j")
-  fi
+  [ -f "$j" ] && LIB_CP="$LIB_CP:$j" && LIB_JARS+=("$j")
 done
 
 "$BT/aapt2" compile --dir res -o build/res.zip
