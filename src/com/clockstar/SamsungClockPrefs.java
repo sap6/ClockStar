@@ -12,8 +12,12 @@ import android.icu.text.DateTimePatternGenerator;
 import android.media.AudioManager;
 import android.provider.Settings;
 import android.telecom.TelecomManager;
+import android.text.Layout;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
 import android.text.TextPaint;
 import android.text.format.DateFormat;
+import android.text.style.RelativeSizeSpan;
 import android.util.DisplayMetrics;
 import android.util.SparseArray;
 import android.util.TypedValue;
@@ -26,12 +30,19 @@ import java.util.Locale;
 
 public final class SamsungClockPrefs {
     public static final String KEY_SHOW_SECONDS = "show_seconds";
+    public static final String KEY_SMALL_SECONDS = "small_seconds";
+    public static final String KEY_SMALL_AMPM = "small_ampm";
+    public static final String KEY_LEADING_ZERO_12H = "leading_zero_12h";
     public static final String KEY_TEXT_SIZE_DP = "clock_text_size_dp";
     public static final String KEY_START_OFFSET_DP = "start_offset_dp";
     public static final String KEY_END_OFFSET_DP = "end_offset_dp";
     public static final String KEY_LAST_SIGNATURE = "last_applied_sig";
     public static final String KEY_CALL_SETTLE_RETRIES = "call_settle_retries";
     public static final String LAUNCHER_ALIAS_CLASS = "com.clockstar.LauncherAlias";
+
+    public static final int AMPM_HIDDEN = 0;
+    public static final int AMPM_NORMAL = 1;
+    public static final int AMPM_SMALL = 2;
 
     public static final float DEFAULT_TEXT_SIZE_DP = 15.0f;
     public static final float MIN_TEXT_SIZE_DP = 10.0f;
@@ -63,10 +74,10 @@ public final class SamsungClockPrefs {
     private static final String TOKEN_CLOCK = "clock";
 
     public static final class ClockSpec {
-        public final String format24;
-        public final String format12;
-        public final String stockFormat24;
-        public final String stockFormat12;
+        public final CharSequence format24;
+        public final CharSequence format12;
+        public final CharSequence stockFormat24;
+        public final CharSequence stockFormat12;
         public final String cardTime24;
         public final String cardTime12;
         public final String cardDatePattern;
@@ -80,10 +91,10 @@ public final class SamsungClockPrefs {
         public final float endMarginDp;
 
         public ClockSpec(
-                String format24,
-                String format12,
-                String stockFormat24,
-                String stockFormat12,
+                CharSequence format24,
+                CharSequence format12,
+                CharSequence stockFormat24,
+                CharSequence stockFormat12,
                 String cardTime24,
                 String cardTime12,
                 String cardDatePattern,
@@ -217,6 +228,37 @@ public final class SamsungClockPrefs {
 
     public static void setShowSecondsEnabled(Context context, boolean enabled) {
         ClockChipManager.getPrefs(context).edit().putBoolean(KEY_SHOW_SECONDS, enabled).apply();
+    }
+
+    public static boolean isSmallSecondsEnabled(Context context) {
+        return ClockChipManager.getPrefs(context).getBoolean(KEY_SMALL_SECONDS, false);
+    }
+
+    public static void setSmallSecondsEnabled(Context context, boolean enabled) {
+        ClockChipManager.getPrefs(context).edit().putBoolean(KEY_SMALL_SECONDS, enabled).apply();
+    }
+
+    public static boolean isLeadingZero12hEnabled(Context context) {
+        return ClockChipManager.getPrefs(context).getBoolean(KEY_LEADING_ZERO_12H, false);
+    }
+
+    public static void setLeadingZero12hEnabled(Context context, boolean enabled) {
+        ClockChipManager.getPrefs(context).edit().putBoolean(KEY_LEADING_ZERO_12H, enabled).apply();
+    }
+
+    public static int getAmPmStyle(Context context) {
+        if (!isShowAmPmEnabled(context)) return AMPM_HIDDEN;
+        return ClockChipManager.getPrefs(context).getBoolean(KEY_SMALL_AMPM, false)
+                ? AMPM_SMALL
+                : AMPM_NORMAL;
+    }
+
+    public static boolean setAmPmStyle(Context context, int style) {
+        ClockChipManager.getPrefs(context)
+                .edit()
+                .putBoolean(KEY_SMALL_AMPM, style == AMPM_SMALL)
+                .apply();
+        return setShowAmPmEnabled(context, style != AMPM_HIDDEN);
     }
 
     public static float getTextSizeDp(Context context) {
@@ -466,6 +508,15 @@ public final class SamsungClockPrefs {
 
     public static String buildTimePattern(
             Locale locale, boolean is24Hour, boolean showAmPm, boolean withSeconds) {
+        return buildTimePattern(locale, is24Hour, showAmPm, withSeconds, false);
+    }
+
+    public static String buildTimePattern(
+            Locale locale,
+            boolean is24Hour,
+            boolean showAmPm,
+            boolean withSeconds,
+            boolean pad12Hour) {
         String raw;
         if (is24Hour && "ko".equals(locale.getLanguage())) {
             raw = withSeconds ? "a H:mm:ss" : "a H:mm";
@@ -473,18 +524,26 @@ public final class SamsungClockPrefs {
             String skeleton = (is24Hour ? "H" : "h") + (withSeconds ? "ms" : "m");
             raw = DateTimePatternGenerator.getInstance(locale).getBestPattern(skeleton);
         }
-        raw = sanitizeTimePatternForTextClock(raw, is24Hour);
+        raw = sanitizeTimePatternForTextClock(raw, is24Hour, pad12Hour);
         return (!is24Hour && showAmPm) ? raw.replace('\u202f', ' ').trim() : stripUnquotedAmPm(raw);
     }
 
-    private static String sanitizeTimePatternForTextClock(String pattern, boolean is24Hour) {
-        StringBuilder sb = new StringBuilder(pattern.length());
+    private static String sanitizeTimePatternForTextClock(
+            String pattern, boolean is24Hour, boolean pad12Hour) {
+        StringBuilder sb = new StringBuilder(pattern.length() + 2);
         boolean inQuote = false;
         for (int i = 0; i < pattern.length(); i++) {
             char c = pattern.charAt(i);
             if (c == '\'') {
                 inQuote = !inQuote;
                 sb.append(c);
+            } else if (!inQuote && (c == 'K' || c == 'h') && !is24Hour) {
+                boolean single =
+                        (i == 0 || (pattern.charAt(i - 1) != 'h' && pattern.charAt(i - 1) != 'K'))
+                                && (i + 1 >= pattern.length()
+                                        || (pattern.charAt(i + 1) != 'h'
+                                                && pattern.charAt(i + 1) != 'K'));
+                sb.append((pad12Hour && single) ? "hh" : "h");
             } else if (!inQuote && c == 'K') {
                 sb.append('h');
             } else if (!inQuote && c == 'k') {
@@ -521,6 +580,41 @@ public final class SamsungClockPrefs {
             }
         }
         return sb.toString().trim();
+    }
+
+    private static CharSequence applyTimeSubSpans(
+            String pattern, boolean smallSeconds, boolean smallAmPm) {
+        if (!smallSeconds && !smallAmPm) return pattern;
+        SpannableStringBuilder ssb = new SpannableStringBuilder(pattern);
+        boolean inQuote = false;
+        int len = pattern.length();
+        for (int i = 0; i < len; i++) {
+            char c = pattern.charAt(i);
+            if (c == '\'') {
+                inQuote = !inQuote;
+            } else if (!inQuote && smallSeconds && c == 's') {
+                int start = i;
+                while (i + 1 < len && pattern.charAt(i + 1) == 's') i++;
+                int end = i + 1;
+                if (start > 0 && (pattern.charAt(start - 1) == ':' || pattern.charAt(start - 1) == '.')) {
+                    start--;
+                }
+                ssb.setSpan(
+                        new RelativeSizeSpan(0.75f),
+                        start,
+                        end,
+                        Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+            } else if (!inQuote && smallAmPm && c == 'a') {
+                int start = i;
+                while (i + 1 < len && pattern.charAt(i + 1) == 'a') i++;
+                ssb.setSpan(
+                        new RelativeSizeSpan(0.75f),
+                        start,
+                        i + 1,
+                        Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+            }
+        }
+        return ssb;
     }
 
     private static boolean isSpaceChar(char c) {
@@ -567,7 +661,11 @@ public final class SamsungClockPrefs {
                         == View.LAYOUT_DIRECTION_RTL;
         boolean is24h = is24Hour(context);
         boolean showSec = isShowSecondsEnabled(context);
-        boolean showAmPm = isShowAmPmEnabled(context);
+        boolean smallSec = showSec && isSmallSecondsEnabled(context);
+        int amPmStyle = getAmPmStyle(context);
+        boolean showAmPm = amPmStyle != AMPM_HIDDEN;
+        boolean smallAmPm = amPmStyle == AMPM_SMALL;
+        boolean pad12h = isLeadingZero12hEnabled(context);
         boolean showDate = isShowDateEnabled(context);
         int dateFmt = getQuickStarDateFormat(context);
         int textColor = resolveTextColor(context);
@@ -575,12 +673,12 @@ public final class SamsungClockPrefs {
 
         String cardDatePattern = DateFormat.getBestDateTimePattern(locale, "EEEEMMMMd").trim();
         String peekTitle = DateFormat.format(cardDatePattern, now).toString();
-        String cardTime24 = buildTimePattern(locale, true, false, true);
-        String cardTime12 = buildTimePattern(locale, false, true, true);
-        String time24 = buildTimePattern(locale, true, false, showSec);
-        String time12 = buildTimePattern(locale, false, showAmPm, showSec);
-        String stockTime24 = buildTimePattern(locale, true, false, false);
-        String stockTime12 = buildTimePattern(locale, false, showAmPm, false);
+        String cardTime24 = buildTimePattern(locale, true, false, true, false);
+        String cardTime12 = buildTimePattern(locale, false, true, true, pad12h);
+        String time24 = buildTimePattern(locale, true, false, showSec, false);
+        String time12 = buildTimePattern(locale, false, showAmPm, showSec, pad12h);
+        String stockTime24 = buildTimePattern(locale, true, false, false, false);
+        String stockTime12 = buildTimePattern(locale, false, showAmPm, false, false);
         String datePattern = showDate ? buildQuickStarDatePattern(locale, dateFmt) : "";
 
         float rawStartDp = BASE_SEAMLESS_START_DP + getLeftGapDp(context);
@@ -591,9 +689,17 @@ public final class SamsungClockPrefs {
         float padEndDp = Math.max(0f, rawEndDp);
 
         String sep = "  ";
-        String fmt24 = combineTimeAndDatePattern(time24, datePattern, sep, isRtl);
-        String fmt12 = combineTimeAndDatePattern(time12, datePattern, sep, isRtl);
-        String sampleText = DateFormat.format(is24h ? fmt24 : fmt12, now).toString();
+        CharSequence fmt24 =
+                applyTimeSubSpans(
+                        combineTimeAndDatePattern(time24, datePattern, sep, isRtl),
+                        smallSec,
+                        smallAmPm);
+        CharSequence fmt12 =
+                applyTimeSubSpans(
+                        combineTimeAndDatePattern(time12, datePattern, sep, isRtl),
+                        smallSec,
+                        smallAmPm);
+        CharSequence sampleText = DateFormat.format(is24h ? fmt24 : fmt12, now);
 
         float density = context.getResources().getDisplayMetrics().density;
         float textSizeDp = getTextSizeDp(context);
@@ -609,9 +715,17 @@ public final class SamsungClockPrefs {
         if (measuredDp > maxTextWidthDp) {
             if (showDate) {
                 sep = " ";
-                fmt24 = combineTimeAndDatePattern(time24, datePattern, sep, isRtl);
-                fmt12 = combineTimeAndDatePattern(time12, datePattern, sep, isRtl);
-                sampleText = DateFormat.format(is24h ? fmt24 : fmt12, now).toString();
+                fmt24 =
+                        applyTimeSubSpans(
+                                combineTimeAndDatePattern(time24, datePattern, sep, isRtl),
+                                smallSec,
+                                smallAmPm);
+                fmt12 =
+                        applyTimeSubSpans(
+                                combineTimeAndDatePattern(time12, datePattern, sep, isRtl),
+                                smallSec,
+                                smallAmPm);
+                sampleText = DateFormat.format(is24h ? fmt24 : fmt12, now);
                 measuredPx = measureTextPx(context, sampleText, textSizeDp);
                 measuredDp = (measuredPx / density) + 2.0f;
             }
@@ -654,13 +768,13 @@ public final class SamsungClockPrefs {
         }
     }
 
-    private static float measureTextPx(Context context, String text, float textSizeDp) {
+    private static float measureTextPx(Context context, CharSequence text, float textSizeDp) {
         DisplayMetrics dm = context.getResources().getDisplayMetrics();
         TextPaint paint = new TextPaint(TextPaint.ANTI_ALIAS_FLAG);
         paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, textSizeDp, dm));
         paint.setTypeface(secFont(600));
         paint.setFontFeatureSettings("tnum");
-        return paint.measureText(text);
+        return Layout.getDesiredWidth(text, paint);
     }
 
     public static Locale activeLocale(Context context) {
@@ -677,17 +791,21 @@ public final class SamsungClockPrefs {
                 + "|"
                 + (isShowSecondsEnabled(context) ? 1 : 0)
                 + "|"
+                + (isSmallSecondsEnabled(context) ? 1 : 0)
+                + "|"
                 + activeLocale(context).toLanguageTag()
                 + "|"
                 + context.getResources().getConfiguration().getLayoutDirection()
                 + "|"
                 + (is24h ? 1 : 0)
                 + "|"
+                + (isLeadingZero12hEnabled(context) ? 1 : 0)
+                + "|"
                 + (isShowDateEnabled(context) ? 1 : 0)
                 + "|"
                 + getQuickStarDateFormat(context)
                 + "|"
-                + (isShowAmPmEnabled(context) ? 1 : 0)
+                + getAmPmStyle(context)
                 + "|"
                 + Integer.toHexString(resolveTextColor(context))
                 + "|"

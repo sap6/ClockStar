@@ -463,10 +463,12 @@ public final class MainActivity extends Activity {
     private View buildSamsungClockDateCard(boolean enabled) {
         LinearLayout card = makeRoundedCard(bgCard, 26);
         boolean showSec = SamsungClockPrefs.isShowSecondsEnabled(this);
+        boolean smallSec = SamsungClockPrefs.isSmallSecondsEnabled(this);
         boolean showDate = SamsungClockPrefs.isShowDateEnabled(this);
         int dateFmt = SamsungClockPrefs.getQuickStarDateFormat(this);
         boolean is24h = SamsungClockPrefs.is24Hour(this);
-        boolean showAmPm = SamsungClockPrefs.isShowAmPmEnabled(this);
+        int amPmStyle = SamsungClockPrefs.getAmPmStyle(this);
+        boolean pad12h = SamsungClockPrefs.isLeadingZero12hEnabled(this);
         Locale locale = SamsungClockPrefs.activeLocale(this);
 
         card.addView(
@@ -482,6 +484,21 @@ public final class MainActivity extends Activity {
                         }));
         card.addView(makeDivider());
 
+        if (showSec) {
+            card.addView(
+                    makeSwitchRow(
+                            "Smaller seconds",
+                            "",
+                            smallSec,
+                            true,
+                            v -> {
+                                SamsungClockPrefs.setSmallSecondsEnabled(this, !smallSec);
+                                ClockChipManager.apply(this);
+                                refreshUi();
+                            }));
+            card.addView(makeDivider());
+        }
+
         card.addView(
                 makeSwitchRow(
                         "Show date",
@@ -496,28 +513,45 @@ public final class MainActivity extends Activity {
                         }));
         card.addView(makeDivider());
 
-        card.addView(
-                makeValueRow(
-                        "Date format",
-                        SamsungClockPrefs.formatDatePreview(locale, dateFmt, new Date()),
-                        showDate,
-                        v -> {
-                            if (showDate && ensureWritePermissionOrWarn()) {
-                                showDateFormatDialog(locale, dateFmt);
-                            }
-                        }));
-        card.addView(makeDivider());
+        if (showDate) {
+            card.addView(
+                    makeValueRow(
+                            "Date format",
+                            SamsungClockPrefs.formatDatePreview(locale, dateFmt, new Date()),
+                            true,
+                            v -> {
+                                if (ensureWritePermissionOrWarn()) {
+                                    showDateFormatDialog(locale, dateFmt);
+                                }
+                            }));
+            card.addView(makeDivider());
+        }
 
         if (!is24h) {
+            String[] amPmLabels = {"Hidden", "Normal", "Small"};
             card.addView(
-                    makeSwitchRow(
-                            "Show AM/PM",
-                            "",
-                            showAmPm,
+                    makeValueRow(
+                            "AM/PM",
+                            amPmLabels[amPmStyle],
                             true,
                             v -> {
                                 if (!ensureWritePermissionOrWarn()) return;
-                                SamsungClockPrefs.setShowAmPmEnabled(this, !showAmPm);
+                                showChoiceDialog(
+                                        "AM/PM",
+                                        amPmLabels,
+                                        amPmStyle,
+                                        which -> SamsungClockPrefs.setAmPmStyle(this, which));
+                            }));
+            card.addView(makeDivider());
+
+            card.addView(
+                    makeSwitchRow(
+                            "Leading zero",
+                            "",
+                            pad12h,
+                            true,
+                            v -> {
+                                SamsungClockPrefs.setLeadingZero12hEnabled(this, !pad12h);
                                 ClockChipManager.apply(this);
                                 refreshUi();
                             }));
@@ -545,13 +579,25 @@ public final class MainActivity extends Activity {
         for (int i = 0; i < 6; i++) {
             labels[i] = SamsungClockPrefs.formatDatePreview(locale, i, now);
         }
+        showChoiceDialog(
+                "Date format",
+                labels,
+                currentFmt,
+                which -> SamsungClockPrefs.setQuickStarDateFormat(this, which));
+    }
+
+    private void showChoiceDialog(
+            String title,
+            String[] labels,
+            int currentIdx,
+            java.util.function.IntConsumer onSelected) {
         new AlertDialog.Builder(this)
-                .setTitle("Date format")
+                .setTitle(title)
                 .setSingleChoiceItems(
                         labels,
-                        currentFmt,
+                        currentIdx,
                         (dialog, which) -> {
-                            SamsungClockPrefs.setQuickStarDateFormat(this, which);
+                            onSelected.accept(which);
                             ClockChipManager.apply(this);
                             refreshUi();
                             dialog.dismiss();
