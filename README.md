@@ -6,9 +6,11 @@
 
 ## Features
 
-- Show seconds on the status bar clock
-- Adjust clock text size
-- Adjust left and right clock spacing
+- Show seconds on the status bar clock, with optional smaller seconds, smaller AM/PM, and 12-hour leading zero
+- Place the date right, left, or stacked above/below the time on two lines
+- Customise clock font style, text color, and background pill
+- Adjust clock text size and left/right spacing
+- Choose popup tap action (Clock, Calendar, or ClockStar settings)
 
 ## Setup
 
