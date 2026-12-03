@@ -405,7 +405,8 @@ public final class MainActivity extends Activity {
     private View buildStatusBarPreviewCard(boolean enabled) {
         SamsungClockPrefs.ClockSpec spec = SamsungClockPrefs.buildClockSpec(this);
         boolean darkSurface = (spec.textColor == SamsungClockPrefs.STATUS_BAR_LIGHT_TEXT);
-        boolean showSeconds = enabled && !SamsungClockPrefs.isAnyCallActive(this);
+        boolean chipActive = enabled && !SamsungClockPrefs.isAnyCallActive(this);
+        boolean tickSeconds = chipActive && SamsungClockPrefs.isShowSecondsEnabled(this);
 
         LinearLayout strip = new LinearLayout(this);
         strip.setOrientation(LinearLayout.HORIZONTAL);
@@ -419,10 +420,11 @@ public final class MainActivity extends Activity {
         strip.setBackground(stripBg);
 
         TextClock previewClock = new TextClock(this);
-        previewClock.setFormat24Hour(showSeconds ? spec.format24 : spec.stockFormat24);
-        previewClock.setFormat12Hour(showSeconds ? spec.format12 : spec.stockFormat12);
+        previewClock.setFormat24Hour(chipActive ? spec.format24 : spec.stockFormat24);
+        previewClock.setFormat12Hour(chipActive ? spec.format12 : spec.stockFormat12);
         previewClock.setTextSize(
-                TypedValue.COMPLEX_UNIT_DIP, showSeconds ? spec.textSizeDp : 15.0f);
+                TypedValue.COMPLEX_UNIT_DIP,
+                chipActive ? spec.textSizeDp : SamsungClockPrefs.DEFAULT_TEXT_SIZE_DP);
         previewClock.setTextColor(spec.textColor);
         previewClock.setTypeface(secFont(600));
         previewClock.setFontFeatureSettings("tnum");
@@ -430,12 +432,12 @@ public final class MainActivity extends Activity {
         previewClock.setSingleLine(true);
         previewClock.setEllipsize(null);
         previewClock.setRequestedFrameRate(
-                showSeconds ? 1.0f : View.REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE);
+                tickSeconds ? 1.0f : View.REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE);
 
         LinearLayout.LayoutParams clockLp =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        if (showSeconds) {
+        if (chipActive) {
             clockLp.setMarginStart(dp(SamsungClockPrefs.getLeftGapDp(this)));
         }
         strip.addView(previewClock, clockLp);
@@ -460,11 +462,25 @@ public final class MainActivity extends Activity {
 
     private View buildSamsungClockDateCard(boolean enabled) {
         LinearLayout card = makeRoundedCard(bgCard, 26);
+        boolean showSec = SamsungClockPrefs.isShowSecondsEnabled(this);
         boolean showDate = SamsungClockPrefs.isShowDateEnabled(this);
         int dateFmt = SamsungClockPrefs.getQuickStarDateFormat(this);
         boolean is24h = SamsungClockPrefs.is24Hour(this);
         boolean showAmPm = SamsungClockPrefs.isShowAmPmEnabled(this);
         Locale locale = SamsungClockPrefs.activeLocale(this);
+
+        card.addView(
+                makeSwitchRow(
+                        "Show seconds",
+                        "",
+                        showSec,
+                        true,
+                        v -> {
+                            SamsungClockPrefs.setShowSecondsEnabled(this, !showSec);
+                            ClockChipManager.apply(this);
+                            refreshUi();
+                        }));
+        card.addView(makeDivider());
 
         card.addView(
                 makeSwitchRow(

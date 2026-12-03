@@ -25,6 +25,7 @@ import java.util.LinkedHashSet;
 import java.util.Locale;
 
 public final class SamsungClockPrefs {
+    public static final String KEY_SHOW_SECONDS = "show_seconds";
     public static final String KEY_TEXT_SIZE_DP = "clock_text_size_dp";
     public static final String KEY_START_OFFSET_DP = "start_offset_dp";
     public static final String KEY_END_OFFSET_DP = "end_offset_dp";
@@ -208,6 +209,14 @@ public final class SamsungClockPrefs {
 
     public static int resolveTextColor(Context context) {
         return isSystemDarkTheme(context) ? STATUS_BAR_LIGHT_TEXT : STATUS_BAR_DARK_TEXT;
+    }
+
+    public static boolean isShowSecondsEnabled(Context context) {
+        return ClockChipManager.getPrefs(context).getBoolean(KEY_SHOW_SECONDS, true);
+    }
+
+    public static void setShowSecondsEnabled(Context context, boolean enabled) {
+        ClockChipManager.getPrefs(context).edit().putBoolean(KEY_SHOW_SECONDS, enabled).apply();
     }
 
     public static float getTextSizeDp(Context context) {
@@ -557,6 +566,7 @@ public final class SamsungClockPrefs {
                 context.getResources().getConfiguration().getLayoutDirection()
                         == View.LAYOUT_DIRECTION_RTL;
         boolean is24h = is24Hour(context);
+        boolean showSec = isShowSecondsEnabled(context);
         boolean showAmPm = isShowAmPmEnabled(context);
         boolean showDate = isShowDateEnabled(context);
         int dateFmt = getQuickStarDateFormat(context);
@@ -567,7 +577,8 @@ public final class SamsungClockPrefs {
         String peekTitle = DateFormat.format(cardDatePattern, now).toString();
         String cardTime24 = buildTimePattern(locale, true, false, true);
         String cardTime12 = buildTimePattern(locale, false, true, true);
-        String time12 = buildTimePattern(locale, false, showAmPm, true);
+        String time24 = buildTimePattern(locale, true, false, showSec);
+        String time12 = buildTimePattern(locale, false, showAmPm, showSec);
         String stockTime24 = buildTimePattern(locale, true, false, false);
         String stockTime12 = buildTimePattern(locale, false, showAmPm, false);
         String datePattern = showDate ? buildQuickStarDatePattern(locale, dateFmt) : "";
@@ -580,7 +591,7 @@ public final class SamsungClockPrefs {
         float padEndDp = Math.max(0f, rawEndDp);
 
         String sep = "  ";
-        String fmt24 = combineTimeAndDatePattern(cardTime24, datePattern, sep, isRtl);
+        String fmt24 = combineTimeAndDatePattern(time24, datePattern, sep, isRtl);
         String fmt12 = combineTimeAndDatePattern(time12, datePattern, sep, isRtl);
         String sampleText = DateFormat.format(is24h ? fmt24 : fmt12, now).toString();
 
@@ -598,7 +609,7 @@ public final class SamsungClockPrefs {
         if (measuredDp > maxTextWidthDp) {
             if (showDate) {
                 sep = " ";
-                fmt24 = combineTimeAndDatePattern(cardTime24, datePattern, sep, isRtl);
+                fmt24 = combineTimeAndDatePattern(time24, datePattern, sep, isRtl);
                 fmt12 = combineTimeAndDatePattern(time12, datePattern, sep, isRtl);
                 sampleText = DateFormat.format(is24h ? fmt24 : fmt12, now).toString();
                 measuredPx = measureTextPx(context, sampleText, textSizeDp);
@@ -663,6 +674,8 @@ public final class SamsungClockPrefs {
         if (h12 == 0) h12 = 12;
         boolean is24h = is24Hour(context);
         return (ClockChipManager.isEnabled(context) ? 1 : 0)
+                + "|"
+                + (isShowSecondsEnabled(context) ? 1 : 0)
                 + "|"
                 + activeLocale(context).toLanguageTag()
                 + "|"
