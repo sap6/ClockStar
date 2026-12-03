@@ -1,13 +1,18 @@
 package com.clockstar;
 
+import android.app.ActivityOptions;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -17,6 +22,7 @@ import android.service.notification.StatusBarNotification;
 import android.util.TypedValue;
 import android.view.View;
 import android.widget.RemoteViews;
+import java.util.List;
 
 public final class ClockChipManager {
     public static final String PREFS_NAME = "clockstar_prefs";
@@ -28,22 +34,31 @@ public final class ClockChipManager {
     public static final String NOTIF_TAG = "clock_sec";
     public static final int NOTIF_ID = 7701;
 
-    private static Handler sMainHandler;
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
     private static Runnable sPendingFollowUp;
     private static Runnable sPendingCompletion;
 
     private ClockChipManager() {}
 
-    private static Handler mainHandler() {
-        if (sMainHandler == null) {
-            sMainHandler = new Handler(Looper.getMainLooper());
+    private static Context appContext(Context context) {
+        Context app = context.getApplicationContext();
+        return app != null ? app : context;
+    }
+
+    private static void runSafely(Runnable r) {
+        if (r == null) return;
+        try {
+            r.run();
+        } catch (Throwable ignored) {
         }
-        return sMainHandler;
     }
 
     public static SharedPreferences getPrefs(Context context) {
-        return context.createDeviceProtectedStorageContext()
-                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        Context storageCtx =
+                context.isDeviceProtectedStorage()
+                        ? context
+                        : context.createDeviceProtectedStorageContext();
+        return storageCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
     public static boolean isEnabled(Context context) {
@@ -69,8 +84,7 @@ public final class ClockChipManager {
 
     public static NotificationChannel buildSecretChannel() {
         NotificationChannel ch =
-                new NotificationChannel(
-                        CHANNEL_ID, "Status Bar ClockStar", NotificationManager.IMPORTANCE_LOW);
+                new NotificationChannel(CHANNEL_ID, "ClockStar", NotificationManager.IMPORTANCE_LOW);
         ch.setSound(null, null);
         ch.enableVibration(false);
         ch.setShowBadge(false);
@@ -86,36 +100,47 @@ public final class ClockChipManager {
     }
 
     public static void setEnabledAndApply(Context context, boolean enabled) {
-        SharedPreferences prefs = getPrefs(context);
-        if (!prefs.contains(KEY_ORIG_HIDE_OA)) {
+        Context appCtx = appContext(context);
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            MAIN_HANDLER.post(() -> setEnabledAndApply(appCtx, enabled));
+            return;
+        }
+        cancelPendingFollowUp();
+        SharedPreferences prefs = getPrefs(appCtx);
+        if (enabled && !prefs.contains(KEY_ORIG_HIDE_OA)) {
             int curShowOa =
                     Settings.Secure.getInt(
-                            context.getContentResolver(),
+                            appCtx.getContentResolver(),
                             "quickstar_indicator_hide_ongoing_chip",
                             1);
             prefs.edit().putInt(KEY_ORIG_HIDE_OA, curShowOa).apply();
         }
         prefs.edit().putInt(KEY_MODE, enabled ? 1 : 0).apply();
-        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        NotificationManager nm = appCtx.getSystemService(NotificationManager.class);
         if (nm != null) {
             nm.cancel(NOTIF_ID);
             nm.cancel(NOTIF_TAG, NOTIF_ID);
         }
         if (!enabled) {
-            apply(context, null);
+            applyOnMain(appCtx, null);
         } else {
-            mainHandler().postDelayed(() -> apply(context, null), 120L);
+            sPendingFollowUp =
+                    () -> {
+                        sPendingFollowUp = null;
+                        applyOnMain(appCtx, null);
+                    };
+            MAIN_HANDLER.postDelayed(sPendingFollowUp, 120L);
         }
     }
 
     private static void cancelPendingFollowUp() {
-        if (sPendingFollowUp != null && sMainHandler != null) {
-            sMainHandler.removeCallbacks(sPendingFollowUp);
+        if (sPendingFollowUp != null) {
+            MAIN_HANDLER.removeCallbacks(sPendingFollowUp);
             sPendingFollowUp = null;
         }
         Runnable prev = sPendingCompletion;
         sPendingCompletion = null;
-        if (prev != null) prev.run();
+        runSafely(prev);
     }
 
     public static void apply(Context context) {
@@ -123,61 +148,71 @@ public final class ClockChipManager {
     }
 
     public static void apply(Context context, Runnable onComplete) {
-        boolean enabled = isEnabled(context);
-        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        Context appCtx = appContext(context);
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            MAIN_HANDLER.post(() -> applyOnMain(appCtx, onComplete));
+            return;
+        }
+        applyOnMain(appCtx, onComplete);
+    }
+
+    private static void applyOnMain(Context appCtx, Runnable onComplete) {
+        boolean enabled = isEnabled(appCtx);
+        NotificationManager nm = appCtx.getSystemService(NotificationManager.class);
         if (nm == null) {
-            if (onComplete != null) onComplete.run();
+            runSafely(onComplete);
             return;
         }
 
-        boolean inCall = enabled && SamsungClockPrefs.isAnyCallActive(context);
-        applySecureSettings(context, enabled, inCall);
-        getPrefs(context)
+        boolean inCall = enabled && SamsungClockPrefs.isAnyCallActive(appCtx);
+        boolean wasChipActive = enabled && !inCall && isChipNotificationActive(appCtx);
+        boolean secureChanged = applySecureSettings(appCtx, enabled, inCall, false);
+        getPrefs(appCtx)
                 .edit()
                 .putString(
                         SamsungClockPrefs.KEY_LAST_SIGNATURE,
-                        SamsungClockPrefs.computeStateSignature(context))
+                        SamsungClockPrefs.computeStateSignature(appCtx))
                 .apply();
 
         if (!enabled) {
             cancelPendingFollowUp();
             nm.cancel(NOTIF_ID);
             nm.cancel(NOTIF_TAG, NOTIF_ID);
-            SettingsSyncJobService.cancelAll(context);
-            if (onComplete != null) onComplete.run();
+            SettingsSyncJobService.cancelAll(appCtx);
+            runSafely(onComplete);
             return;
         }
 
-        ensureChannelExists(context);
-        SettingsSyncJobService.scheduleAll(context);
+        ensureChannelExists(appCtx);
+        SettingsSyncJobService.scheduleAll(appCtx);
 
         if (inCall) {
             cancelPendingFollowUp();
             nm.cancel(NOTIF_ID);
             nm.cancel(NOTIF_TAG, NOTIF_ID);
-            if (SamsungClockPrefs.isOnlyAudioCallModeTearDown(context)) {
-                SettingsSyncJobService.scheduleCallSettleIfUnderLimit(context, 650L);
+            if (SamsungClockPrefs.isOnlyAudioCallModeTearDown(appCtx)) {
+                SettingsSyncJobService.scheduleCallSettleIfUnderLimit(appCtx, 650L);
             } else {
-                SettingsSyncJobService.resetCallSettleRetries(context);
+                SettingsSyncJobService.resetCallSettleRetries(appCtx);
             }
-            if (onComplete != null) onComplete.run();
+            runSafely(onComplete);
             return;
         }
 
-        SettingsSyncJobService.resetCallSettleRetries(context);
-        SettingsSyncJobService.cancelCallSettleCheck(context);
+        SettingsSyncJobService.resetCallSettleRetries(appCtx);
+        SettingsSyncJobService.cancelCallSettleCheck(appCtx);
 
-        SamsungClockPrefs.ClockSpec spec = SamsungClockPrefs.buildClockSpec(context);
-        float density = context.getResources().getDisplayMetrics().density;
+        SamsungClockPrefs.ClockSpec spec = SamsungClockPrefs.buildClockSpec(appCtx);
+        float density = appCtx.getResources().getDisplayMetrics().density;
         boolean isRtl =
-                context.getResources().getConfiguration().getLayoutDirection()
+                appCtx.getResources().getConfiguration().getLayoutDirection()
                         == View.LAYOUT_DIRECTION_RTL;
         int padStartPx = Math.round(spec.padStartDp * density);
         int padEndPx = Math.round(spec.padEndDp * density);
         int padLeftPx = isRtl ? padEndPx : padStartPx;
         int padRightPx = isRtl ? padStartPx : padEndPx;
 
-        RemoteViews chipRv = new RemoteViews(context.getPackageName(), R.layout.chip_clock_seamless);
+        RemoteViews chipRv = new RemoteViews(appCtx.getPackageName(), R.layout.chip_clock_seamless);
         // setMinWidth gives OngoingChipLayoutResolver the exact detached width without writing
         // static text that would flash during Now Bar reapply().
         chipRv.setInt(
@@ -201,29 +236,21 @@ public final class ClockChipManager {
                 spec.endMarginDp,
                 TypedValue.COMPLEX_UNIT_DIP);
 
-        Intent tapIntent =
-                new Intent(AlarmClock.ACTION_SHOW_ALARMS)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        PendingIntent tapPi =
-                PendingIntent.getActivity(
-                        context,
-                        0,
-                        tapIntent,
-                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent tapPi = buildOpenClockPendingIntent(appCtx);
 
         // Wakes BootReceiver immediately if the user swipes the stacked Now Bar card away.
         Intent deleteIntent =
-                new Intent(context, BootReceiver.class)
+                new Intent(appCtx, BootReceiver.class)
                         .setAction(ACTION_CHIP_DISMISSED)
                         .addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
         PendingIntent deletePi =
                 PendingIntent.getBroadcast(
-                        context,
+                        appCtx,
                         7702,
                         deleteIntent,
                         PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        RemoteViews cardRv = new RemoteViews(context.getPackageName(), R.layout.card_clock_expanded);
+        RemoteViews cardRv = new RemoteViews(appCtx.getPackageName(), R.layout.card_clock_expanded);
         cardRv.setCharSequence(R.id.card_live_time, "setFormat24Hour", spec.cardTime24);
         cardRv.setCharSequence(R.id.card_live_time, "setFormat12Hour", spec.cardTime12);
         cardRv.setCharSequence(R.id.card_live_date, "setFormat24Hour", spec.cardDatePattern);
@@ -242,7 +269,7 @@ public final class ClockChipManager {
         extras.putBoolean("android.requestPromotedOngoing", true);
 
         Notification notif =
-                new Notification.Builder(context, CHANNEL_ID)
+                new Notification.Builder(appCtx, CHANNEL_ID)
                         .setSmallIcon(R.drawable.ic_clock_sec)
                         .setContentTitle(spec.peekDateTitle)
                         .setContentText("Tap to open Clock")
@@ -259,62 +286,144 @@ public final class ClockChipManager {
                         .build();
 
         cancelPendingFollowUp();
-        sPendingCompletion = onComplete;
-        nm.cancel(NOTIF_ID);
         nm.notify(NOTIF_TAG, NOTIF_ID, notif);
+        if (!secureChanged && wasChipActive) {
+            runSafely(onComplete);
+            return;
+        }
+        sPendingCompletion = onComplete;
         sPendingFollowUp =
                 () -> {
                     sPendingFollowUp = null;
                     Runnable done = sPendingCompletion;
                     sPendingCompletion = null;
                     try {
-                        if (isEnabled(context) && !SamsungClockPrefs.isAnyCallActive(context)) {
+                        if (isEnabled(appCtx) && !SamsungClockPrefs.isAnyCallActive(appCtx)) {
                             nm.notify(NOTIF_TAG, NOTIF_ID, notif);
                         }
                     } finally {
-                        if (done != null) done.run();
+                        runSafely(done);
                     }
                 };
-        mainHandler().postDelayed(sPendingFollowUp, 420L);
+        MAIN_HANDLER.postDelayed(sPendingFollowUp, 420L);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static PendingIntent buildOpenClockPendingIntent(Context context) {
+        Intent intent = buildOpenClockIntent(context);
+        int balMode =
+                android.os.Build.VERSION.SDK_INT >= 36
+                        ? ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS
+                        : ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED;
+        Bundle options =
+                ActivityOptions.makeBasic()
+                        .setPendingIntentCreatorBackgroundActivityStartMode(balMode)
+                        .toBundle();
+        return PendingIntent.getActivity(
+                context,
+                NOTIF_ID,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE,
+                options);
+    }
+
+    public static Intent buildOpenClockIntent(Context context) {
+        try {
+            PackageManager pm = context.getPackageManager();
+            PackageManager.ResolveInfoFlags flags =
+                    PackageManager.ResolveInfoFlags.of(
+                            PackageManager.MATCH_DIRECT_BOOT_AWARE
+                                    | PackageManager.MATCH_DIRECT_BOOT_UNAWARE);
+
+            for (String pkg :
+                    new String[] {
+                        "com.sec.android.app.clockpackage", "com.google.android.deskclock"
+                    }) {
+                Intent launcher =
+                        new Intent(Intent.ACTION_MAIN)
+                                .addCategory(Intent.CATEGORY_LAUNCHER)
+                                .setPackage(pkg);
+                List<ResolveInfo> matches = pm.queryIntentActivities(launcher, flags);
+                if (!matches.isEmpty() && matches.get(0).activityInfo != null) {
+                    ActivityInfo ai = matches.get(0).activityInfo;
+                    return new Intent(Intent.ACTION_MAIN)
+                            .addCategory(Intent.CATEGORY_LAUNCHER)
+                            .setComponent(new ComponentName(ai.packageName, ai.name))
+                            .addFlags(
+                                    Intent.FLAG_ACTIVITY_NEW_TASK
+                                            | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                }
+            }
+
+            Intent alarms = new Intent(AlarmClock.ACTION_SHOW_ALARMS);
+            List<ResolveInfo> alarmMatches = pm.queryIntentActivities(alarms, flags);
+            if (!alarmMatches.isEmpty() && alarmMatches.get(0).activityInfo != null) {
+                ActivityInfo ai = alarmMatches.get(0).activityInfo;
+                return new Intent(AlarmClock.ACTION_SHOW_ALARMS)
+                        .setComponent(new ComponentName(ai.packageName, ai.name))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            }
+        } catch (Throwable ignored) {
+        }
+        return new Intent(Settings.ACTION_DATE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     }
 
     public static void restoreStockAndPrepareUninstall(Context context) {
-        SharedPreferences prefs = getPrefs(context);
+        Context appCtx = appContext(context);
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            cancelPendingFollowUp();
+        } else {
+            MAIN_HANDLER.post(ClockChipManager::cancelPendingFollowUp);
+        }
+        SharedPreferences prefs = getPrefs(appCtx);
         prefs.edit().putInt(KEY_MODE, 0).apply();
-        applySecureSettings(context, false, false);
-        SettingsSyncJobService.cancelAll(context);
-        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        applySecureSettings(appCtx, false, false, true);
+        SettingsSyncJobService.cancelAll(appCtx);
+        NotificationManager nm = appCtx.getSystemService(NotificationManager.class);
         if (nm != null) {
             nm.cancel(NOTIF_ID);
             nm.cancel(NOTIF_TAG, NOTIF_ID);
         }
     }
 
-    private static void applySecureSettings(Context context, boolean enabled, boolean inCall) {
-        if (!SamsungClockPrefs.hasWriteSecureSettings(context)) return;
+    private static boolean putSecureIntIfChanged(ContentResolver cr, String key, int value) {
+        if (Settings.Secure.getInt(cr, key, Integer.MIN_VALUE) == value) return false;
+        return Settings.Secure.putInt(cr, key, value);
+    }
+
+    private static boolean applySecureSettings(
+            Context context, boolean enabled, boolean inCall, boolean forceRestore) {
+        if (!SamsungClockPrefs.hasWriteSecureSettings(context)) return false;
+        boolean changed = false;
         try {
             ContentResolver cr = context.getContentResolver();
             SharedPreferences prefs = getPrefs(context);
-            if (!prefs.contains(KEY_ORIG_HIDE_OA)) {
-                int curShowOa =
-                        Settings.Secure.getInt(cr, "quickstar_indicator_hide_ongoing_chip", 1);
-                prefs.edit().putInt(KEY_ORIG_HIDE_OA, curShowOa).apply();
-            }
 
             if (!enabled) {
-                SamsungClockPrefs.restoreOriginalClockState(context);
-                Settings.Secure.putInt(
-                        cr,
-                        "quickstar_indicator_hide_ongoing_chip",
-                        prefs.getInt(KEY_ORIG_HIDE_OA, 1));
-                Settings.Secure.putInt(cr, "enable_notification_nowbar_test", 0);
-                prefs.edit().remove(KEY_ORIG_HIDE_OA).apply();
+                changed |= SamsungClockPrefs.restoreOriginalClockState(context);
+                if (prefs.contains(KEY_ORIG_HIDE_OA)) {
+                    changed |=
+                            putSecureIntIfChanged(
+                                    cr,
+                                    "quickstar_indicator_hide_ongoing_chip",
+                                    prefs.getInt(KEY_ORIG_HIDE_OA, 1));
+                    changed |= putSecureIntIfChanged(cr, "enable_notification_nowbar_test", 0);
+                    prefs.edit().remove(KEY_ORIG_HIDE_OA).apply();
+                } else if (forceRestore) {
+                    changed |= putSecureIntIfChanged(cr, "enable_notification_nowbar_test", 0);
+                }
             } else {
-                SamsungClockPrefs.applyClockVisibilityTokens(context, !inCall);
-                Settings.Secure.putInt(cr, "quickstar_indicator_hide_ongoing_chip", 1);
-                Settings.Secure.putInt(cr, "enable_notification_nowbar_test", 1);
+                if (!prefs.contains(KEY_ORIG_HIDE_OA)) {
+                    int curShowOa =
+                            Settings.Secure.getInt(cr, "quickstar_indicator_hide_ongoing_chip", 1);
+                    prefs.edit().putInt(KEY_ORIG_HIDE_OA, curShowOa).apply();
+                }
+                changed |= SamsungClockPrefs.applyClockVisibilityTokens(context, !inCall);
+                changed |= putSecureIntIfChanged(cr, "quickstar_indicator_hide_ongoing_chip", 1);
+                changed |= putSecureIntIfChanged(cr, "enable_notification_nowbar_test", 1);
             }
         } catch (Exception ignored) {
         }
+        return changed;
     }
 }

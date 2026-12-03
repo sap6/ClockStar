@@ -77,31 +77,43 @@ public final class SetupCli {
         return ch != null && ch.getLockscreenVisibility() == Notification.VISIBILITY_SECRET;
     }
 
+    public static boolean areNotificationsAllowed(Context context) {
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        return nm != null
+                && nm.areNotificationsEnabled()
+                && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                        == PackageManager.PERMISSION_GRANTED;
+    }
+
     public static boolean isFullSetupComplete(Context context) {
         return SamsungClockPrefs.hasWriteSecureSettings(context)
-                && isChannelLockscreenSecret(context);
+                && isChannelLockscreenSecret(context)
+                && areNotificationsAllowed(context);
     }
 
     public static boolean runShizukuSetup(Context context) throws Exception {
         if (!hasShizukuPermission()) return false;
-        ClockChipManager.ensureChannelExists(context);
-        int uid = context.getApplicationInfo().uid;
+        Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+        ClockChipManager.ensureChannelExists(appCtx);
+        int uid = appCtx.getApplicationInfo().uid;
         BinderLookup lookup =
                 name -> {
                     IBinder raw = SystemServiceHelper.getSystemService(name);
                     return raw != null ? new ShizukuBinderWrapper(raw) : null;
                 };
-        grantPermissionsAndPromoted(lookup, context.getPackageName(), uid, uid / 100000);
-        lockChannelSecret(lookup, context.getPackageName(), uid);
-        ClockChipManager.apply(context);
-        return isFullSetupComplete(context);
+        grantPermissionsAndPromoted(lookup, appCtx.getPackageName(), uid, uid / 100000);
+        lockChannelSecret(lookup, appCtx.getPackageName(), uid);
+        ClockChipManager.apply(appCtx);
+        return isFullSetupComplete(appCtx);
     }
 
     private static int resolvePackageUid(BinderLookup lookup, String pkg, int userId)
             throws Exception {
-        Object ipm =
-                asInterface(
-                        "android.content.pm.IPackageManager$Stub", lookup.getService("package"));
+        IBinder pmBinder = lookup.getService("package");
+        if (pmBinder == null) {
+            throw new IllegalStateException("Package manager service unavailable");
+        }
+        Object ipm = asInterface("android.content.pm.IPackageManager$Stub", pmBinder);
         try {
             Method m = ipm.getClass().getMethod("getPackageUid", String.class, long.class, int.class);
             int uid = (Integer) m.invoke(ipm, pkg, 0L, userId);
@@ -132,19 +144,20 @@ public final class SetupCli {
             }
         }
 
-        Object inm =
-                asInterface(
-                        "android.app.INotificationManager$Stub", lookup.getService("notification"));
-        try {
-            inm.getClass()
-                    .getMethod(
-                            "setCanBePromoted",
-                            String.class,
-                            int.class,
-                            boolean.class,
-                            boolean.class)
-                    .invoke(inm, pkg, uid, true, true);
-        } catch (NoSuchMethodException ignored) {
+        IBinder notifBinder = lookup.getService("notification");
+        if (notifBinder != null) {
+            Object inm = asInterface("android.app.INotificationManager$Stub", notifBinder);
+            try {
+                inm.getClass()
+                        .getMethod(
+                                "setCanBePromoted",
+                                String.class,
+                                int.class,
+                                boolean.class,
+                                boolean.class)
+                        .invoke(inm, pkg, uid, true, true);
+            } catch (NoSuchMethodException ignored) {
+            }
         }
 
         // Move headless installs out of STANDBY_BUCKET_NEVER (50) into ACTIVE (10) so JobScheduler works.
@@ -181,9 +194,11 @@ public final class SetupCli {
 
     private static void lockChannelSecret(BinderLookup lookup, String pkg, int uid)
             throws Exception {
-        Object inm =
-                asInterface(
-                        "android.app.INotificationManager$Stub", lookup.getService("notification"));
+        IBinder notifBinder = lookup.getService("notification");
+        if (notifBinder == null) {
+            throw new IllegalStateException("Notification service unavailable");
+        }
+        Object inm = asInterface("android.app.INotificationManager$Stub", notifBinder);
         inm.getClass()
                 .getMethod(
                         "updateNotificationChannelForPackage",
@@ -200,20 +215,22 @@ public final class SetupCli {
     }
 
     private static void execBroadcast(String op) throws Exception {
-        new ProcessBuilder(
-                        "/system/bin/cmd",
-                        "activity",
-                        "broadcast",
-                        "--receiver-foreground",
-                        "-n",
-                        TARGET_PKG + "/.ShellCmdReceiver",
-                        "-a",
-                        "com.clockstar.CMD",
-                        "--es",
-                        "op",
-                        op)
-                .redirectErrorStream(true)
-                .start()
-                .waitFor();
+        Process proc =
+                new ProcessBuilder(
+                                "/system/bin/cmd",
+                                "activity",
+                                "broadcast",
+                                "--receiver-foreground",
+                                "-n",
+                                TARGET_PKG + "/.ShellCmdReceiver",
+                                "-a",
+                                "com.clockstar.CMD",
+                                "--es",
+                                "op",
+                                op)
+                        .redirectErrorStream(true)
+                        .start();
+        proc.getInputStream().readAllBytes();
+        proc.waitFor();
     }
 }

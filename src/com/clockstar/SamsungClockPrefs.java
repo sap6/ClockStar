@@ -15,9 +15,9 @@ import android.telecom.TelecomManager;
 import android.text.TextPaint;
 import android.text.format.DateFormat;
 import android.util.DisplayMetrics;
+import android.util.SparseArray;
 import android.util.TypedValue;
 import android.view.View;
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
@@ -34,6 +34,10 @@ public final class SamsungClockPrefs {
     private static final String KEY_ORIG_SNAPSHOT_TAKEN = "orig_snapshot_taken";
     private static final String KEY_ORIG_CLOCK_HIDDEN = "orig_clock_hidden";
     private static final String KEY_ORIG_CLOCK_POS = "orig_clock_pos";
+    private static final String KEY_TABLET_DATE_OVERRIDE = "tablet_date_override";
+
+    private static final SparseArray<Typeface> FONT_CACHE = new SparseArray<>(4);
+    private static Typeface sBaseSecFont;
 
     public static final int STATUS_BAR_LIGHT_TEXT = 0xEDFFFFFF;
     public static final int STATUS_BAR_DARK_TEXT = 0xD91C1C1E;
@@ -239,10 +243,12 @@ public final class SamsungClockPrefs {
         return tokens;
     }
 
-    private static boolean writeBlacklistTokens(ContentResolver cr, LinkedHashSet<String> tokens) {
+    private static boolean writeBlacklistTokensIfChanged(
+            ContentResolver cr, LinkedHashSet<String> before, LinkedHashSet<String> after) {
+        if (before.equals(after)) return false;
         try {
             return Settings.Secure.putString(
-                    cr, "icon_blacklist", String.join(",", new ArrayList<>(tokens)));
+                    cr, "icon_blacklist", String.join(",", new ArrayList<>(after)));
         } catch (SecurityException e) {
             return false;
         }
@@ -252,14 +258,29 @@ public final class SamsungClockPrefs {
         ContentResolver cr = context.getContentResolver();
         if (readBlacklistTokens(cr).contains(TOKEN_SHOW_DATE)) return true;
         try {
-            return context.getResources().getConfiguration().smallestScreenWidthDp >= 600
-                    && Settings.System.getInt(cr, "status_bar_show_date", 0) == 1;
+            if (context.getResources().getConfiguration().smallestScreenWidthDp >= 600) {
+                if (ClockChipManager.getPrefs(context).getInt(KEY_TABLET_DATE_OVERRIDE, -1) == 0) {
+                    return false;
+                }
+                return Settings.System.getInt(cr, "status_bar_show_date", 0) == 1;
+            }
         } catch (Exception ignored) {
-            return false;
         }
+        return false;
     }
 
     public static boolean setShowDateEnabled(Context context, boolean enabled) {
+        ClockChipManager.getPrefs(context)
+                .edit()
+                .putInt(KEY_TABLET_DATE_OVERRIDE, enabled ? 1 : 0)
+                .apply();
+        if (context.getResources().getConfiguration().smallestScreenWidthDp >= 600) {
+            try {
+                Settings.System.putInt(
+                        context.getContentResolver(), "status_bar_show_date", enabled ? 1 : 0);
+            } catch (Throwable ignored) {
+            }
+        }
         return updateToken(context.getContentResolver(), TOKEN_SHOW_DATE, enabled);
     }
 
@@ -272,10 +293,11 @@ public final class SamsungClockPrefs {
     }
 
     private static boolean updateToken(ContentResolver cr, String token, boolean present) {
-        LinkedHashSet<String> tokens = readBlacklistTokens(cr);
-        if (present) tokens.add(token);
-        else tokens.remove(token);
-        return writeBlacklistTokens(cr, tokens);
+        LinkedHashSet<String> before = readBlacklistTokens(cr);
+        LinkedHashSet<String> after = new LinkedHashSet<>(before);
+        if (present) after.add(token);
+        else after.remove(token);
+        return writeBlacklistTokensIfChanged(cr, before, after);
     }
 
     public static int getQuickStarDateFormat(Context context) {
@@ -300,9 +322,35 @@ public final class SamsungClockPrefs {
         }
     }
 
-    public static void applyClockVisibilityTokens(Context context, boolean hideStockClock) {
+    public static boolean isSecureStateHealthy(Context context, boolean inCall) {
+        if (!hasWriteSecureSettings(context)) return true;
+        try {
+            ContentResolver cr = context.getContentResolver();
+            if (Settings.Secure.getInt(cr, "quickstar_indicator_hide_ongoing_chip", 0) != 1) {
+                return false;
+            }
+            if (Settings.Secure.getInt(cr, "enable_notification_nowbar_test", 0) != 1) {
+                return false;
+            }
+            LinkedHashSet<String> tokens = readBlacklistTokens(cr);
+            if (!inCall) {
+                return tokens.contains(TOKEN_MIDDLE_POS)
+                        && tokens.contains(TOKEN_CLOCK)
+                        && !tokens.contains(TOKEN_LEFT_POS)
+                        && !tokens.contains(TOKEN_RIGHT_POS);
+            }
+            return !tokens.contains(TOKEN_MIDDLE_POS)
+                    && !tokens.contains(TOKEN_RIGHT_POS)
+                    && !tokens.contains(TOKEN_CLOCK);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static boolean applyClockVisibilityTokens(Context context, boolean hideStockClock) {
         ContentResolver cr = context.getContentResolver();
-        LinkedHashSet<String> tokens = readBlacklistTokens(cr);
+        LinkedHashSet<String> before = readBlacklistTokens(cr);
+        LinkedHashSet<String> tokens = new LinkedHashSet<>(before);
         snapshotOriginalClockStateIfNeeded(context, tokens);
         if (hideStockClock) {
             // Combining middle_clock_position + clock collapses left_clock_container to GONE so
@@ -321,7 +369,7 @@ public final class SamsungClockPrefs {
             if (TOKEN_LEFT_POS.equals(origPos)) tokens.add(TOKEN_LEFT_POS);
             else tokens.remove(TOKEN_LEFT_POS);
         }
-        writeBlacklistTokens(cr, tokens);
+        return writeBlacklistTokensIfChanged(cr, before, tokens);
     }
 
     private static void snapshotOriginalClockStateIfNeeded(
@@ -342,10 +390,21 @@ public final class SamsungClockPrefs {
                 .apply();
     }
 
-    public static void restoreOriginalClockState(Context context) {
+    public static boolean restoreOriginalClockState(Context context) {
         ContentResolver cr = context.getContentResolver();
         SharedPreferences prefs = ClockChipManager.getPrefs(context);
-        LinkedHashSet<String> tokens = readBlacklistTokens(cr);
+        LinkedHashSet<String> before = readBlacklistTokens(cr);
+        LinkedHashSet<String> tokens = new LinkedHashSet<>(before);
+
+        if (!prefs.getBoolean(KEY_ORIG_SNAPSHOT_TAKEN, false)) {
+            if (tokens.contains(TOKEN_MIDDLE_POS) && tokens.contains(TOKEN_CLOCK)) {
+                tokens.remove(TOKEN_MIDDLE_POS);
+                tokens.remove(TOKEN_CLOCK);
+                return writeBlacklistTokensIfChanged(cr, before, tokens);
+            }
+            return false;
+        }
+
         boolean origHidden = prefs.getBoolean(KEY_ORIG_CLOCK_HIDDEN, false);
         String origPos = prefs.getString(KEY_ORIG_CLOCK_POS, "none");
 
@@ -360,12 +419,14 @@ public final class SamsungClockPrefs {
                 || TOKEN_RIGHT_POS.equals(origPos)) {
             tokens.add(origPos);
         }
-        writeBlacklistTokens(cr, tokens);
+        boolean changed = writeBlacklistTokensIfChanged(cr, before, tokens);
         prefs.edit()
                 .remove(KEY_ORIG_SNAPSHOT_TAKEN)
                 .remove(KEY_ORIG_CLOCK_HIDDEN)
                 .remove(KEY_ORIG_CLOCK_POS)
+                .remove(KEY_TABLET_DATE_OVERRIDE)
                 .apply();
+        return changed;
     }
 
     public static String buildTimePattern(
@@ -433,12 +494,8 @@ public final class SamsungClockPrefs {
 
     public static String buildQuickStarDatePattern(Locale locale, int quickStarDateFormat) {
         switch (quickStarDateFormat) {
-            case 1: {
-                SimpleDateFormat sdf =
-                        (SimpleDateFormat)
-                                SimpleDateFormat.getDateInstance(java.text.DateFormat.SHORT, locale);
-                return sdf.toPattern().replaceAll("\\W?[Yy]+\\W?", "").trim();
-            }
+            case 1:
+                return DateFormat.getBestDateTimePattern(locale, "Md").trim();
             case 2:
                 return DateFormat.getBestDateTimePattern(locale, "MMMd").trim();
             case 3:
@@ -503,6 +560,7 @@ public final class SamsungClockPrefs {
 
         float density = context.getResources().getDisplayMetrics().density;
         float textSizeDp = 15.0f;
+        float measuredPx = measureTextPx(context, sampleText, textSizeDp);
         if (showDate) {
             float extraDp =
                     CUSTOM_CHIP_SIDE_PAD_TOTAL_DP
@@ -511,16 +569,18 @@ public final class SamsungClockPrefs {
                             + startMarginDp
                             + endMarginDp;
             float maxTextWidthDp = Math.max(64.0f, MAX_USABLE_CHIP_DP - extraDp);
-            float measuredDp = (measureTextPx(context, sampleText, textSizeDp) / density) + 2.0f;
+            float measuredDp = (measuredPx / density) + 2.0f;
             if (measuredDp > maxTextWidthDp) {
                 sep = " ";
                 fmt24 = combineTimeAndDatePattern(cardTime24, datePattern, sep, isRtl);
                 fmt12 = combineTimeAndDatePattern(time12, datePattern, sep, isRtl);
                 sampleText = DateFormat.format(is24h ? fmt24 : fmt12, now).toString();
-                measuredDp = (measureTextPx(context, sampleText, textSizeDp) / density) + 2.0f;
+                measuredPx = measureTextPx(context, sampleText, textSizeDp);
+                measuredDp = (measuredPx / density) + 2.0f;
                 if (measuredDp > maxTextWidthDp && measuredDp > 0f) {
                     float scaled = textSizeDp * (maxTextWidthDp / measuredDp);
                     textSizeDp = Math.max(11.0f, (float) (Math.floor(scaled * 10f) / 10f));
+                    measuredPx = measureTextPx(context, sampleText, textSizeDp);
                 }
             }
         }
@@ -535,7 +595,7 @@ public final class SamsungClockPrefs {
                 cardDatePattern,
                 peekTitle,
                 textSizeDp,
-                (int) Math.ceil(measureTextPx(context, sampleText, textSizeDp)),
+                (int) Math.ceil(measuredPx),
                 textColor,
                 padStartDp,
                 padEndDp,
@@ -543,11 +603,24 @@ public final class SamsungClockPrefs {
                 endMarginDp);
     }
 
+    public static Typeface secFont(int weight) {
+        synchronized (FONT_CACHE) {
+            Typeface cached = FONT_CACHE.get(weight);
+            if (cached != null) return cached;
+            if (sBaseSecFont == null) {
+                sBaseSecFont = Typeface.create("sec", Typeface.NORMAL);
+            }
+            Typeface created = Typeface.create(sBaseSecFont, weight, false);
+            FONT_CACHE.put(weight, created);
+            return created;
+        }
+    }
+
     private static float measureTextPx(Context context, String text, float textSizeDp) {
         DisplayMetrics dm = context.getResources().getDisplayMetrics();
         TextPaint paint = new TextPaint(TextPaint.ANTI_ALIAS_FLAG);
         paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, textSizeDp, dm));
-        paint.setTypeface(Typeface.create(Typeface.create("sec", Typeface.NORMAL), 600, false));
+        paint.setTypeface(secFont(600));
         paint.setFontFeatureSettings("tnum");
         return paint.measureText(text);
     }
@@ -591,12 +664,13 @@ public final class SamsungClockPrefs {
                 + (isAnyCallActive(context) ? 1 : 0);
     }
 
-    public static long computeMillisUntilNext12HourWidthChange() {
+    public static long computeMillisUntilNextClockBoundary(boolean is24Hour) {
         Calendar now = Calendar.getInstance();
         long nowMs = now.getTimeInMillis();
+        int[] boundaryHours = is24Hour ? new int[] {0} : new int[] {0, 1, 10, 13, 22};
         long bestDelta = Long.MAX_VALUE;
         for (int dayOffset = 0; dayOffset <= 1; dayOffset++) {
-            for (int h : new int[] {1, 10, 13, 22}) {
+            for (int h : boundaryHours) {
                 Calendar target = (Calendar) now.clone();
                 target.add(Calendar.DAY_OF_YEAR, dayOffset);
                 target.set(Calendar.HOUR_OF_DAY, h);

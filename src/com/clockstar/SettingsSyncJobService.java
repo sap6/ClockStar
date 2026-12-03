@@ -41,23 +41,31 @@ public final class SettingsSyncJobService extends JobService {
         }
 
         if (params.getJobId() == JOB_CONTENT_SYNC) {
-            scheduleContentSync(app);
+            boolean inCall = SamsungClockPrefs.isAnyCallActive(app);
             String sig = SamsungClockPrefs.computeStateSignature(app);
             String last =
                     ClockChipManager.getPrefs(app)
                             .getString(SamsungClockPrefs.KEY_LAST_SIGNATURE, "");
             if (sig.equals(last)
-                    && (SamsungClockPrefs.isAnyCallActive(app)
-                            || ClockChipManager.isChipNotificationActive(app))) {
+                    && SamsungClockPrefs.isSecureStateHealthy(app, inCall)
+                    && (inCall || ClockChipManager.isChipNotificationActive(app))) {
+                scheduleContentSync(app);
                 if (SamsungClockPrefs.isOnlyAudioCallModeTearDown(app)) {
                     scheduleCallSettleIfUnderLimit(app, 650L);
                 }
-                schedule12HourTransitionIfNeeded(app);
+                scheduleClockBoundaryIfNeeded(app);
                 return false;
             }
         }
 
-        ClockChipManager.apply(app, () -> jobFinished(params, false));
+        ClockChipManager.apply(
+                app,
+                () -> {
+                    try {
+                        jobFinished(params, false);
+                    } catch (Throwable ignored) {
+                    }
+                });
         return true;
     }
 
@@ -77,7 +85,7 @@ public final class SettingsSyncJobService extends JobService {
         }
         scheduleContentSync(context);
         schedulePeriodicRenewIfNeeded(context);
-        schedule12HourTransitionIfNeeded(context);
+        scheduleClockBoundaryIfNeeded(context);
     }
 
     public static void scheduleBootReverify(Context context) {
@@ -112,14 +120,16 @@ public final class SettingsSyncJobService extends JobService {
                         .build());
     }
 
-    public static void schedule12HourTransitionIfNeeded(Context context) {
+    public static void scheduleClockBoundaryIfNeeded(Context context) {
         JobScheduler js = context.getSystemService(JobScheduler.class);
         if (js == null) return;
-        if (!ClockChipManager.isEnabled(context) || SamsungClockPrefs.is24Hour(context)) {
+        if (!ClockChipManager.isEnabled(context)) {
             js.cancel(JOB_12H_WIDTH_TICK);
             return;
         }
-        long delayMs = SamsungClockPrefs.computeMillisUntilNext12HourWidthChange();
+        long delayMs =
+                SamsungClockPrefs.computeMillisUntilNextClockBoundary(
+                        SamsungClockPrefs.is24Hour(context));
         js.schedule(
                 jobBuilder(context, JOB_12H_WIDTH_TICK)
                         .setMinimumLatency(delayMs)

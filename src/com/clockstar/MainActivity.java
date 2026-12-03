@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
@@ -51,6 +52,7 @@ public final class MainActivity extends Activity {
         Settings.Secure.getUriFor("icon_blacklist"),
         Settings.Global.getUriFor("quickstar_indicator_clock_date_format"),
         Settings.System.getUriFor("time_12_24"),
+        Settings.System.getUriFor("status_bar_show_date"),
         Settings.System.getUriFor("display_night_theme"),
         Settings.System.getUriFor("mic_mode_enable"),
         Settings.System.getUriFor("mic_mode_wificall")
@@ -107,8 +109,18 @@ public final class MainActivity extends Activity {
         }
         resolveThemePalette();
         setupRootScaffold();
-        ClockChipManager.apply(this);
-        refreshUi();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(
+            int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 100
+                && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            ClockChipManager.apply(this);
+            refreshUi();
+        }
     }
 
     @Override
@@ -249,6 +261,7 @@ public final class MainActivity extends Activity {
     private View buildSetupCard() {
         boolean hasSecure = SamsungClockPrefs.hasWriteSecureSettings(this);
         boolean hasSecret = SetupCli.isChannelLockscreenSecret(this);
+        boolean hasNotif = SetupCli.areNotificationsAllowed(this);
         boolean shizukuUp = SetupCli.isShizukuAvailable();
 
         LinearLayout card = makeRoundedCard(bgCard, 26);
@@ -266,6 +279,9 @@ public final class MainActivity extends Activity {
 
         card.addView(makeChecklistRow(hasSecure, "Status bar clock & QuickStar sync"));
         card.addView(makeChecklistRow(hasSecret, "Hide Lock Screen Now Bar card"));
+        if (!hasNotif) {
+            card.addView(makeChecklistRow(false, "Notification permission"));
+        }
 
         TextView shizukuBtn =
                 makePillButton(
@@ -331,12 +347,14 @@ public final class MainActivity extends Activity {
     }
 
     private void executeShizukuSetup() {
+        final Context appCtx = getApplicationContext();
         new Thread(
                         () -> {
                             try {
-                                boolean ok = SetupCli.runShizukuSetup(this);
+                                boolean ok = SetupCli.runShizukuSetup(appCtx);
                                 runOnUiThread(
                                         () -> {
+                                            if (isFinishing() || isDestroyed()) return;
                                             Toast.makeText(
                                                             this,
                                                             ok
@@ -348,13 +366,15 @@ public final class MainActivity extends Activity {
                                         });
                             } catch (Exception e) {
                                 runOnUiThread(
-                                        () ->
-                                                Toast.makeText(
-                                                                this,
-                                                                "Shizuku setup error: "
-                                                                        + e.getMessage(),
-                                                                Toast.LENGTH_LONG)
-                                                        .show());
+                                        () -> {
+                                            if (isFinishing() || isDestroyed()) return;
+                                            Toast.makeText(
+                                                            this,
+                                                            "Shizuku setup error: "
+                                                                    + e.getMessage(),
+                                                            Toast.LENGTH_LONG)
+                                                    .show();
+                                        });
                             }
                         })
                 .start();
@@ -566,10 +586,16 @@ public final class MainActivity extends Activity {
                 v -> {
                     ClockChipManager.restoreStockAndPrepareUninstall(this);
                     refreshUi();
-                    startActivity(
-                            new Intent(
-                                    Intent.ACTION_DELETE,
-                                    Uri.parse("package:" + getPackageName())));
+                    Uri pkgUri = Uri.parse("package:" + getPackageName());
+                    try {
+                        startActivity(new Intent(Intent.ACTION_DELETE, pkgUri));
+                    } catch (Exception ignored) {
+                        try {
+                            startActivity(
+                                    new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri));
+                        } catch (Exception ignored2) {
+                        }
+                    }
                 });
         card.addView(btn);
         return card;
@@ -751,7 +777,7 @@ public final class MainActivity extends Activity {
     }
 
     private Typeface secFont(int weight) {
-        return Typeface.create(Typeface.create("sec", Typeface.NORMAL), weight, false);
+        return SamsungClockPrefs.secFont(weight);
     }
 
     private int dp(float v) {
@@ -828,7 +854,7 @@ public final class MainActivity extends Activity {
 
             canvas.save();
             canvas.clipRect(fillRight, pillTop, w, pillBottom);
-            textPaint.setColor(lightIcons ? 0xDD131418 : 0xDD1C1C1E);
+            textPaint.setColor(lightIcons ? 0xF2FFFFFF : 0xDD1C1C1E);
             canvas.drawText(pctStr, textX, textY, textPaint);
             canvas.restore();
 
