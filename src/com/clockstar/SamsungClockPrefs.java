@@ -18,6 +18,8 @@ import android.text.Spanned;
 import android.text.TextPaint;
 import android.text.format.DateFormat;
 import android.text.style.RelativeSizeSpan;
+import android.text.style.StyleSpan;
+import android.text.style.TypefaceSpan;
 import android.util.DisplayMetrics;
 import android.util.SparseArray;
 import android.util.TypedValue;
@@ -34,6 +36,9 @@ public final class SamsungClockPrefs {
     public static final String KEY_SMALL_AMPM = "small_ampm";
     public static final String KEY_LEADING_ZERO_12H = "leading_zero_12h";
     public static final String KEY_DATE_POSITION = "date_position";
+    public static final String KEY_FONT_STYLE = "clock_font_style";
+    public static final String KEY_TEXT_COLOR_MODE = "clock_text_color_mode";
+    public static final String KEY_PILL_STYLE = "clock_pill_style";
     public static final String KEY_TEXT_SIZE_DP = "clock_text_size_dp";
     public static final String KEY_START_OFFSET_DP = "start_offset_dp";
     public static final String KEY_END_OFFSET_DP = "end_offset_dp";
@@ -49,6 +54,26 @@ public final class SamsungClockPrefs {
     public static final int DATE_POS_BEFORE = 1;
     public static final int DATE_POS_BELOW = 2;
     public static final int DATE_POS_ABOVE = 3;
+
+    public static final int FONT_DEFAULT = 0;
+    public static final int FONT_REGULAR = 1;
+    public static final int FONT_BOLD = 2;
+    public static final int FONT_MONOSPACE = 3;
+    public static final int FONT_SERIF = 4;
+
+    public static final int COLOR_AUTO = 0;
+    public static final int COLOR_DYNAMIC = 1;
+    public static final int COLOR_WHITE = 2;
+    public static final int COLOR_BLUE = 3;
+    public static final int COLOR_MINT = 4;
+    public static final int COLOR_AMBER = 5;
+    public static final int COLOR_CORAL = 6;
+
+    public static final int PILL_NONE = 0;
+    public static final int PILL_SUBTLE = 1;
+    public static final int PILL_DYNAMIC = 2;
+    public static final int PILL_BLUE = 3;
+    public static final int PILL_DARK = 4;
 
     public static final float DEFAULT_TEXT_SIZE_DP = 15.0f;
     public static final float MIN_TEXT_SIZE_DP = 10.0f;
@@ -92,6 +117,7 @@ public final class SamsungClockPrefs {
         public final float textSizeDp;
         public final int minTextWidthPx;
         public final int textColor;
+        public final int chipBgColor;
         public final float padStartDp;
         public final float padEndDp;
         public final float startMarginDp;
@@ -110,6 +136,7 @@ public final class SamsungClockPrefs {
                 float textSizeDp,
                 int minTextWidthPx,
                 int textColor,
+                int chipBgColor,
                 float padStartDp,
                 float padEndDp,
                 float startMarginDp,
@@ -126,6 +153,7 @@ public final class SamsungClockPrefs {
             this.textSizeDp = textSizeDp;
             this.minTextWidthPx = minTextWidthPx;
             this.textColor = textColor;
+            this.chipBgColor = chipBgColor;
             this.padStartDp = padStartDp;
             this.padEndDp = padEndDp;
             this.startMarginDp = startMarginDp;
@@ -227,8 +255,89 @@ public final class SamsungClockPrefs {
                 == Configuration.UI_MODE_NIGHT_YES;
     }
 
+    public static int getFontStyle(Context context) {
+        int v = ClockChipManager.getPrefs(context).getInt(KEY_FONT_STYLE, FONT_DEFAULT);
+        return (v >= FONT_DEFAULT && v <= FONT_SERIF) ? v : FONT_DEFAULT;
+    }
+
+    public static void setFontStyle(Context context, int style) {
+        int clamped = (style >= FONT_DEFAULT && style <= FONT_SERIF) ? style : FONT_DEFAULT;
+        ClockChipManager.getPrefs(context).edit().putInt(KEY_FONT_STYLE, clamped).apply();
+    }
+
+    public static int getTextColorMode(Context context) {
+        int v = ClockChipManager.getPrefs(context).getInt(KEY_TEXT_COLOR_MODE, COLOR_AUTO);
+        return (v >= COLOR_AUTO && v <= COLOR_CORAL) ? v : COLOR_AUTO;
+    }
+
+    public static void setTextColorMode(Context context, int mode) {
+        int clamped = (mode >= COLOR_AUTO && mode <= COLOR_CORAL) ? mode : COLOR_AUTO;
+        ClockChipManager.getPrefs(context).edit().putInt(KEY_TEXT_COLOR_MODE, clamped).apply();
+    }
+
+    public static int getPillStyle(Context context) {
+        int v = ClockChipManager.getPrefs(context).getInt(KEY_PILL_STYLE, PILL_NONE);
+        return (v >= PILL_NONE && v <= PILL_DARK) ? v : PILL_NONE;
+    }
+
+    public static void setPillStyle(Context context, int style) {
+        int clamped = (style >= PILL_NONE && style <= PILL_DARK) ? style : PILL_NONE;
+        ClockChipManager.getPrefs(context).edit().putInt(KEY_PILL_STYLE, clamped).apply();
+    }
+
+    public static int resolveChipBgColor(Context context, int pillStyle) {
+        switch (pillStyle) {
+            case PILL_SUBTLE:
+                return isSystemDarkTheme(context) ? 0x33FFFFFF : 0x1F000000;
+            case PILL_DYNAMIC:
+                try {
+                    return context.getColor(android.R.color.system_accent1_600);
+                } catch (Throwable ignored) {
+                    return 0xFF387AFF;
+                }
+            case PILL_BLUE:
+                return 0xFF387AFF;
+            case PILL_DARK:
+                return 0xEB1C1E26;
+            case PILL_NONE:
+            default:
+                return 0x00000000;
+        }
+    }
+
     public static int resolveTextColor(Context context) {
-        return isSystemDarkTheme(context) ? STATUS_BAR_LIGHT_TEXT : STATUS_BAR_DARK_TEXT;
+        return resolveTextColor(context, getPillStyle(context));
+    }
+
+    public static int resolveTextColor(Context context, int pillStyle) {
+        boolean onSolidPill =
+                pillStyle == PILL_DYNAMIC || pillStyle == PILL_BLUE || pillStyle == PILL_DARK;
+        boolean darkBg = onSolidPill || isSystemDarkTheme(context);
+        switch (getTextColorMode(context)) {
+            case COLOR_DYNAMIC:
+                try {
+                    return context.getColor(
+                            darkBg
+                                    ? android.R.color.system_accent1_200
+                                    : android.R.color.system_accent1_600);
+                } catch (Throwable ignored) {
+                    return darkBg ? 0xFF8AB4F8 : 0xFF1E65F3;
+                }
+            case COLOR_WHITE:
+                return 0xF5FFFFFF;
+            case COLOR_BLUE:
+                return darkBg ? 0xFF6EA8FF : 0xFF1E65F3;
+            case COLOR_MINT:
+                return darkBg ? 0xFF4EE080 : 0xFF168A42;
+            case COLOR_AMBER:
+                return darkBg ? 0xFFFFC857 : 0xFFC77700;
+            case COLOR_CORAL:
+                return darkBg ? 0xFFFF7A7A : 0xFFD9383A;
+            case COLOR_AUTO:
+            default:
+                if (onSolidPill) return 0xF5FFFFFF;
+                return isSystemDarkTheme(context) ? STATUS_BAR_LIGHT_TEXT : STATUS_BAR_DARK_TEXT;
+        }
     }
 
     public static boolean isShowSecondsEnabled(Context context) {
@@ -737,6 +846,55 @@ public final class SamsungClockPrefs {
                 : concatSpanned(styledTime, inlineSep, datePattern);
     }
 
+    private static CharSequence applyFontStyleSpans(CharSequence seq, int fontStyle) {
+        if (fontStyle == FONT_DEFAULT || seq.length() == 0) return seq;
+        SpannableStringBuilder out = concatSpanned(seq);
+        int len = out.length();
+        switch (fontStyle) {
+            case FONT_REGULAR:
+                out.setSpan(
+                        new StyleSpan(Typeface.NORMAL, -200),
+                        0,
+                        len,
+                        Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+                break;
+            case FONT_BOLD:
+                out.setSpan(
+                        new StyleSpan(Typeface.BOLD, 150),
+                        0,
+                        len,
+                        Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+                break;
+            case FONT_MONOSPACE:
+                out.setSpan(
+                        new TypefaceSpan("monospace"),
+                        0,
+                        len,
+                        Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+                out.setSpan(
+                        new StyleSpan(Typeface.NORMAL, -200),
+                        0,
+                        len,
+                        Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+                break;
+            case FONT_SERIF:
+                out.setSpan(
+                        new TypefaceSpan("serif"),
+                        0,
+                        len,
+                        Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+                out.setSpan(
+                        new StyleSpan(Typeface.NORMAL, -150),
+                        0,
+                        len,
+                        Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+                break;
+            default:
+                break;
+        }
+        return out;
+    }
+
     public static ClockSpec buildClockSpec(Context context) {
         Locale locale = activeLocale(context);
         boolean isRtl =
@@ -754,7 +912,10 @@ public final class SamsungClockPrefs {
         int datePos = showDate ? getDatePosition(context) : DATE_POS_AFTER;
         boolean stacked =
                 showDate && (datePos == DATE_POS_BELOW || datePos == DATE_POS_ABOVE);
-        int textColor = resolveTextColor(context);
+        int fontStyle = getFontStyle(context);
+        int pillStyle = getPillStyle(context);
+        int chipBgColor = resolveChipBgColor(context, pillStyle);
+        int textColor = resolveTextColor(context, pillStyle);
         Date now = new Date();
 
         String cardDatePattern = DateFormat.getBestDateTimePattern(locale, "EEEEMMMMd").trim();
@@ -767,8 +928,10 @@ public final class SamsungClockPrefs {
         String stockTime12 = buildTimePattern(locale, false, showAmPm, false, false);
         String datePattern = showDate ? buildQuickStarDatePattern(locale, dateFmt) : "";
 
-        float rawStartDp = BASE_SEAMLESS_START_DP + getLeftGapDp(context);
-        float rawEndDp = BASE_SEAMLESS_END_DP + getRightGapDp(context);
+        float baseStartDp = (chipBgColor != 0) ? 0.0f : BASE_SEAMLESS_START_DP;
+        float baseEndDp = (chipBgColor != 0) ? 0.0f : BASE_SEAMLESS_END_DP;
+        float rawStartDp = baseStartDp + getLeftGapDp(context);
+        float rawEndDp = baseEndDp + getRightGapDp(context);
         float startMarginDp = Math.min(0f, rawStartDp);
         float padStartDp = Math.max(0f, rawStartDp);
         float endMarginDp = Math.min(0f, rawEndDp);
@@ -778,8 +941,14 @@ public final class SamsungClockPrefs {
         CharSequence styled12 = applyTimeSubSpans(time12, smallSec, smallAmPm);
 
         String sep = "  ";
-        CharSequence fmt24 = combineStyledTimeAndDate(styled24, datePattern, datePos, sep, isRtl);
-        CharSequence fmt12 = combineStyledTimeAndDate(styled12, datePattern, datePos, sep, isRtl);
+        CharSequence fmt24 =
+                applyFontStyleSpans(
+                        combineStyledTimeAndDate(styled24, datePattern, datePos, sep, isRtl),
+                        fontStyle);
+        CharSequence fmt12 =
+                applyFontStyleSpans(
+                        combineStyledTimeAndDate(styled12, datePattern, datePos, sep, isRtl),
+                        fontStyle);
         CharSequence sampleText = DateFormat.format(is24h ? fmt24 : fmt12, now);
 
         float density = context.getResources().getDisplayMetrics().density;
@@ -801,8 +970,16 @@ public final class SamsungClockPrefs {
         if (measuredDp > maxTextWidthDp) {
             if (showDate && !stacked) {
                 sep = " ";
-                fmt24 = combineStyledTimeAndDate(styled24, datePattern, datePos, sep, isRtl);
-                fmt12 = combineStyledTimeAndDate(styled12, datePattern, datePos, sep, isRtl);
+                fmt24 =
+                        applyFontStyleSpans(
+                                combineStyledTimeAndDate(
+                                        styled24, datePattern, datePos, sep, isRtl),
+                                fontStyle);
+                fmt12 =
+                        applyFontStyleSpans(
+                                combineStyledTimeAndDate(
+                                        styled12, datePattern, datePos, sep, isRtl),
+                                fontStyle);
                 sampleText = DateFormat.format(is24h ? fmt24 : fmt12, now);
                 measuredPx = measureTextPx(context, sampleText, textSizeDp);
                 measuredDp = (measuredPx / density) + 2.0f;
@@ -827,6 +1004,7 @@ public final class SamsungClockPrefs {
                 textSizeDp,
                 (int) Math.ceil(measuredPx),
                 textColor,
+                chipBgColor,
                 padStartDp,
                 padEndDp,
                 startMarginDp,
@@ -865,6 +1043,7 @@ public final class SamsungClockPrefs {
         int h12 = cal.get(Calendar.HOUR);
         if (h12 == 0) h12 = 12;
         boolean is24h = is24Hour(context);
+        int pillStyle = getPillStyle(context);
         return (ClockChipManager.isEnabled(context) ? 1 : 0)
                 + "|"
                 + (isShowSecondsEnabled(context) ? 1 : 0)
@@ -887,7 +1066,13 @@ public final class SamsungClockPrefs {
                 + "|"
                 + getAmPmStyle(context)
                 + "|"
-                + Integer.toHexString(resolveTextColor(context))
+                + getFontStyle(context)
+                + "|"
+                + pillStyle
+                + "|"
+                + Integer.toHexString(resolveTextColor(context, pillStyle))
+                + "|"
+                + Integer.toHexString(resolveChipBgColor(context, pillStyle))
                 + "|"
                 + getTextSizeDp(context)
                 + "|"

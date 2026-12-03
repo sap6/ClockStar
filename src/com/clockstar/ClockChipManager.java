@@ -265,7 +265,7 @@ public final class ClockChipManager {
         extras.putParcelable("android.ongoingActivityNoti.chipExpandedView", chipRv);
         extras.putParcelable("android.ongoingActivityNoti.expandedRemoteView", cardRv);
         extras.putParcelable("android.ongoingActivityNoti.subScreenExpandedRemoteView", cardRv);
-        extras.putInt("android.ongoingActivityNoti.chipBgColor", 0x00000000);
+        extras.putInt("android.ongoingActivityNoti.chipBgColor", spec.chipBgColor);
         extras.putString("android.ongoingActivityNoti.primaryInfo", spec.peekDateTitle);
         extras.putString("android.ongoingActivityNoti.secondaryInfo", "Tap to open Clock");
         extras.putBoolean("android.requestPromotedOngoing", true);

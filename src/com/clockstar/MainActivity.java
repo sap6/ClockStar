@@ -404,7 +404,7 @@ public final class MainActivity extends Activity {
 
     private View buildStatusBarPreviewCard(boolean enabled) {
         SamsungClockPrefs.ClockSpec spec = SamsungClockPrefs.buildClockSpec(this);
-        boolean darkSurface = (spec.textColor == SamsungClockPrefs.STATUS_BAR_LIGHT_TEXT);
+        boolean darkSurface = SamsungClockPrefs.isSystemDarkTheme(this);
         boolean chipActive = enabled && !SamsungClockPrefs.isAnyCallActive(this);
         boolean tickSeconds = chipActive && SamsungClockPrefs.isShowSecondsEnabled(this);
 
@@ -420,13 +420,17 @@ public final class MainActivity extends Activity {
         strip.setBackground(stripBg);
 
         boolean useStacked = chipActive && spec.stacked;
+        int stockColor =
+                darkSurface
+                        ? SamsungClockPrefs.STATUS_BAR_LIGHT_TEXT
+                        : SamsungClockPrefs.STATUS_BAR_DARK_TEXT;
         TextClock previewClock = new TextClock(this);
         previewClock.setFormat24Hour(chipActive ? spec.format24 : spec.stockFormat24);
         previewClock.setFormat12Hour(chipActive ? spec.format12 : spec.stockFormat12);
         previewClock.setTextSize(
                 TypedValue.COMPLEX_UNIT_DIP,
                 chipActive ? spec.textSizeDp : SamsungClockPrefs.DEFAULT_TEXT_SIZE_DP);
-        previewClock.setTextColor(spec.textColor);
+        previewClock.setTextColor(chipActive ? spec.textColor : stockColor);
         previewClock.setTypeface(secFont(600));
         previewClock.setFontFeatureSettings("tnum");
         previewClock.setIncludeFontPadding(false);
@@ -442,7 +446,15 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams clockLp =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        if (chipActive) {
+        if (chipActive && spec.chipBgColor != 0) {
+            GradientDrawable pillBg = new GradientDrawable();
+            pillBg.setColor(spec.chipBgColor);
+            pillBg.setCornerRadius(dp(99));
+            previewClock.setBackground(pillBg);
+            int pStart = dp(Math.max(2f, 5f + SamsungClockPrefs.getLeftGapDp(this)));
+            int pEnd = dp(Math.max(2f, 5f + SamsungClockPrefs.getRightGapDp(this)));
+            previewClock.setPaddingRelative(pStart, dp(2), pEnd, dp(2));
+        } else if (chipActive) {
             clockLp.setMarginStart(dp(SamsungClockPrefs.getLeftGapDp(this)));
         }
         strip.addView(previewClock, clockLp);
@@ -630,9 +642,58 @@ public final class MainActivity extends Activity {
 
     private View buildGapCard(boolean enabled) {
         LinearLayout card = makeRoundedCard(bgCard, 26);
+        int fontStyle = SamsungClockPrefs.getFontStyle(this);
+        int colorMode = SamsungClockPrefs.getTextColorMode(this);
+        int pillStyle = SamsungClockPrefs.getPillStyle(this);
         float sizeDp = SamsungClockPrefs.getTextSizeDp(this);
         float leftDp = SamsungClockPrefs.getLeftGapDp(this);
         float rightDp = SamsungClockPrefs.getRightGapDp(this);
+
+        String[] fontLabels = {"Default", "Regular", "Bold", "Monospace", "Serif"};
+        card.addView(
+                makeValueRow(
+                        "Font style",
+                        fontLabels[fontStyle],
+                        true,
+                        v ->
+                                showChoiceDialog(
+                                        "Font style",
+                                        fontLabels,
+                                        fontStyle,
+                                        which -> SamsungClockPrefs.setFontStyle(this, which))));
+        card.addView(makeDivider());
+
+        String[] colorLabels = {
+            "Auto", "Dynamic accent", "White", "Blue", "Mint", "Amber", "Coral"
+        };
+        card.addView(
+                makeValueRow(
+                        "Text color",
+                        colorLabels[colorMode],
+                        true,
+                        v ->
+                                showChoiceDialog(
+                                        "Text color",
+                                        colorLabels,
+                                        colorMode,
+                                        which ->
+                                                SamsungClockPrefs.setTextColorMode(this, which))));
+        card.addView(makeDivider());
+
+        String[] pillLabels = {"None", "Subtle", "Dynamic accent", "Blue", "Dark"};
+        card.addView(
+                makeValueRow(
+                        "Background pill",
+                        pillLabels[pillStyle],
+                        true,
+                        v ->
+                                showChoiceDialog(
+                                        "Background pill",
+                                        pillLabels,
+                                        pillStyle,
+                                        which -> SamsungClockPrefs.setPillStyle(this, which))));
+        card.addView(makeDivider());
+
         card.addView(
                 makeStepperRow(
                         "Text size",
