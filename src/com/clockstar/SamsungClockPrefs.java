@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.media.AudioManager;
 import android.provider.Settings;
@@ -55,9 +56,12 @@ public final class SamsungClockPrefs {
 
     public static final float DEFAULT_TEXT_SIZE_DP = 15.0f;
     public static final float MIN_TEXT_SIZE_DP = 10.0f;
-    public static final float MAX_TEXT_SIZE_DP = 20.0f;
-    public static final float MIN_GAP_DP = -6.0f;
+    public static final float MAX_TEXT_SIZE_DP = 17.0f;
+    public static final float MIN_GAP_DP = -3.0f;
     public static final float MAX_GAP_DP = 16.0f;
+    private static final float CHIP_HEIGHT_DP = 20.0f;
+    private static final float CHIP_MAX_WIDTH_DP = 118.0f;
+    private static final float AUTO_FIT_MIN_DP = 7.0f;
 
     public static final int STATUS_BAR_LIGHT_TEXT = 0xEDFFFFFF;
     public static final int STATUS_BAR_DARK_TEXT = 0xD91C1C1E;
@@ -99,13 +103,26 @@ public final class SamsungClockPrefs {
             int textColor,
             int chipBgColor,
             Locale locale,
-            int layoutDir) {
+            int layoutDir,
+            int densityDpi) {
         boolean isRtl() {
             return layoutDir == View.LAYOUT_DIRECTION_RTL;
         }
 
         boolean fixedWidthHours() {
             return is24h || pad12h;
+        }
+
+        float minGapDp() {
+            return chipBgColor != 0 ? MIN_GAP_DP : 0f;
+        }
+
+        float effectiveLeftGapDp() {
+            return Math.max(minGapDp(), leftGapDp);
+        }
+
+        float effectiveRightGapDp() {
+            return Math.max(minGapDp(), rightGapDp);
         }
     }
 
@@ -123,6 +140,8 @@ public final class SamsungClockPrefs {
             boolean stacked,
             float textSizeDp,
             float line2TextSizeDp,
+            float effectiveSizeDp,
+            float maxFitSizeDp,
             int minTextWidthPx,
             int textColor,
             int chipBgColor,
@@ -261,7 +280,8 @@ public final class SamsungClockPrefs {
         return new ClockState(
                 enabled, showSec, smallSec, is24h, pad12h, showDate, dateFmt, datePos, amPmStyle,
                 fontStyle, colorMode, pillStyle, tapAction, textSizeDp, leftGapDp, rightGapDp,
-                darkTheme, inCall, textColor, chipBgColor, loc, cfg.getLayoutDirection());
+                darkTheme, inCall, textColor, chipBgColor, loc, cfg.getLayoutDirection(),
+                c.getResources().getDisplayMetrics().densityDpi);
     }
 
     public static boolean setAmPmStyle(Context c, int style) {
@@ -346,12 +366,6 @@ public final class SamsungClockPrefs {
 
     public static boolean setShowDateEnabled(Context c, boolean enabled) {
         ClockChipManager.getPrefs(c).edit().putInt(KEY_TABLET_DATE_OVERRIDE, enabled ? 1 : 0).apply();
-        if (c.getResources().getConfiguration().smallestScreenWidthDp >= 600) {
-            try {
-                Settings.System.putInt(c.getContentResolver(), "status_bar_show_date", enabled ? 1 : 0);
-            } catch (Throwable ignored) {
-            }
-        }
         return updateToken(c.getContentResolver(), TOKEN_SHOW_DATE, enabled);
     }
 
@@ -467,7 +481,6 @@ public final class SamsungClockPrefs {
                 .remove(KEY_ORIG_SNAPSHOT_TAKEN)
                 .remove(KEY_ORIG_CLOCK_HIDDEN)
                 .remove(KEY_ORIG_CLOCK_POS)
-                .remove(KEY_TABLET_DATE_OVERRIDE)
                 .apply();
         return changed;
     }
@@ -475,7 +488,7 @@ public final class SamsungClockPrefs {
     private static String buildTimePattern(
             Locale locale, boolean is24h, boolean showAmPm, boolean withSeconds, boolean pad12h) {
         String raw = (is24h && "ko".equals(locale.getLanguage()))
-                ? (withSeconds ? "a H:mm:ss" : "a H:mm")
+                ? (withSeconds ? "HH:mm:ss" : "HH:mm")
                 : DateFormat.getBestDateTimePattern(
                         locale, (is24h ? "H" : "h") + (withSeconds ? "ms" : "m"));
         raw = sanitizeTimePattern(raw, is24h, pad12h);
@@ -491,19 +504,12 @@ public final class SamsungClockPrefs {
             if (c == '\'') {
                 q = !q;
                 sb.append(c);
-            } else if (!q && !is24h && (c == 'K' || c == 'h')) {
-                char prev = i > 0 ? pat.charAt(i - 1) : 0;
-                char next = i + 1 < len ? pat.charAt(i + 1) : 0;
-                boolean single = prev != 'h' && prev != 'K' && next != 'h' && next != 'K';
-                sb.append((pad12h && single) ? "hh" : "h");
-            } else if (!q && c == 'K') {
-                sb.append('h');
-            } else if (!q && c == 'k') {
-                sb.append('H');
-            } else if (!q && is24h && c == 'H') {
-                boolean single = (i == 0 || pat.charAt(i - 1) != 'H')
-                        && (i + 1 >= len || pat.charAt(i + 1) != 'H');
-                sb.append(single ? "HH" : "H");
+            } else if (!q && (c == 'h' || c == 'K')) {
+                while (i + 1 < len && (pat.charAt(i + 1) == 'h' || pat.charAt(i + 1) == 'K')) i++;
+                sb.append((!is24h && pad12h) ? "hh" : "h");
+            } else if (!q && (c == 'H' || c == 'k')) {
+                while (i + 1 < len && (pat.charAt(i + 1) == 'H' || pat.charAt(i + 1) == 'k')) i++;
+                sb.append(is24h ? "HH" : "H");
             } else {
                 sb.append(c);
             }
@@ -613,17 +619,21 @@ public final class SamsungClockPrefs {
         switch (fontStyle) {
             case FONT_REGULAR -> spanAll(out, new StyleSpan(Typeface.NORMAL, -200));
             case FONT_BOLD -> spanAll(out, new StyleSpan(Typeface.BOLD, 150));
-            case FONT_MONOSPACE -> {
-                spanAll(out, new TypefaceSpan("monospace"));
-                spanAll(out, new StyleSpan(Typeface.NORMAL, -200));
-            }
-            case FONT_SERIF -> {
-                spanAll(out, new TypefaceSpan("serif"));
-                spanAll(out, new StyleSpan(Typeface.NORMAL, -150));
-            }
+            case FONT_MONOSPACE -> spanAll(out, new TypefaceSpan("monospace"));
+            case FONT_SERIF -> spanAll(out, new TypefaceSpan("serif"));
             default -> {}
         }
         return out;
+    }
+
+    private static Typeface resolveStyleTypeface(int fontStyle) {
+        return switch (fontStyle) {
+            case FONT_REGULAR -> secFont(400);
+            case FONT_BOLD -> secFont(850);
+            case FONT_MONOSPACE -> Typeface.MONOSPACE;
+            case FONT_SERIF -> Typeface.SERIF;
+            default -> secFont(600);
+        };
     }
 
     private static CharSequence buildInlineFormat(
@@ -640,6 +650,39 @@ public final class SamsungClockPrefs {
         ssb.setSpan(span, 0, ssb.length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE);
     }
 
+    private static Date[] buildWidthSampleDates(ClockState s, Calendar now) {
+        int h12 = now.get(Calendar.HOUR);
+        if (h12 == 0) h12 = 12;
+        boolean wide12 = !s.pad12h() && h12 >= 10;
+        boolean amPm = !s.is24h() && s.amPmStyle() != AMPM_HIDDEN;
+        int[] hours = s.is24h()
+                ? new int[] {8}
+                : wide12
+                        ? (amPm ? new int[] {10, 22} : new int[] {10})
+                        : (amPm ? new int[] {8, 20} : new int[] {8});
+        Date[] out = new Date[hours.length];
+        for (int i = 0; i < hours.length; i++) {
+            Calendar c = (Calendar) now.clone();
+            c.set(Calendar.HOUR_OF_DAY, hours[i]);
+            c.set(Calendar.MINUTE, 8);
+            c.set(Calendar.SECOND, 8);
+            out[i] = c.getTime();
+        }
+        return out;
+    }
+
+    private static float roundTenth(float v) {
+        return Math.round(v * 10f) / 10f;
+    }
+
+    private static float stackedTimeDp(float sizeDp) {
+        return roundTenth(sizeDp * 0.65f);
+    }
+
+    private static float stackedDateDp(float sizeDp) {
+        return roundTenth(sizeDp * 0.50f);
+    }
+
     static ClockSpec buildClockSpec(Context c, ClockState s) {
         Locale locale = s.locale();
         boolean isRtl = s.isRtl();
@@ -647,7 +690,9 @@ public final class SamsungClockPrefs {
         boolean showAmPm = s.amPmStyle() != AMPM_HIDDEN;
         int datePos = s.showDate() ? s.datePos() : DATE_POS_AFTER;
         boolean stacked = s.showDate() && (datePos == DATE_POS_BELOW || datePos == DATE_POS_ABOVE);
-        Date now = new Date();
+        Calendar calNow = Calendar.getInstance();
+        Date now = calNow.getTime();
+        Date[] widthSamples = buildWidthSampleDates(s, calNow);
 
         String cardDatePattern = DateFormat.getBestDateTimePattern(locale, "EEEEMMMMd").trim();
         String peekTitle = DateFormat.format(cardDatePattern, now).toString();
@@ -660,8 +705,8 @@ public final class SamsungClockPrefs {
         String datePat = s.showDate() ? buildQuickStarDatePattern(locale, s.dateFmt()) : "";
 
         float baseEdgeDp = (s.chipBgColor() != 0) ? 0f : -5f;
-        float rawStartDp = baseEdgeDp + s.leftGapDp();
-        float rawEndDp = baseEdgeDp + s.rightGapDp();
+        float rawStartDp = baseEdgeDp + s.effectiveLeftGapDp();
+        float rawEndDp = baseEdgeDp + s.effectiveRightGapDp();
         float startMarginDp = Math.min(0f, rawStartDp);
         float padStartDp = Math.max(0f, rawStartDp);
         float endMarginDp = Math.min(0f, rawEndDp);
@@ -670,14 +715,20 @@ public final class SamsungClockPrefs {
         CharSequence styled24 = applyTimeSubSpans(time24, smallSec, false);
         CharSequence styled12 = applyTimeSubSpans(time12, smallSec, s.amPmStyle() == AMPM_SMALL);
         DisplayMetrics dm = c.getResources().getDisplayMetrics();
-        float maxTextWidthDp = Math.max(64f, 104f - (10f + padStartDp + padEndDp + startMarginDp + endMarginDp));
+        float horizontalOverheadDp = 10f + padStartDp + padEndDp + startMarginDp + endMarginDp;
+        float maxWidthPx = Math.max(48f, CHIP_MAX_WIDTH_DP - horizontalOverheadDp) * dm.density;
+        int maxHeightPx = Math.round(CHIP_HEIGHT_DP * dm.density);
+        int line2MarginPx = -Math.round(2.0f * dm.density);
 
         TextPaint paint = new TextPaint(TextPaint.ANTI_ALIAS_FLAG);
         paint.setTypeface(secFont(600));
         paint.setFontFeatureSettings("tnum");
 
+        TextPaint heightPaint = new TextPaint(TextPaint.ANTI_ALIAS_FLAG);
+        heightPaint.setTypeface(resolveStyleTypeface(s.fontStyle()));
+
         CharSequence line1Fmt24, line1Fmt12, line2Fmt24, line2Fmt12;
-        float line1SizeDp, line2SizeDp;
+        float line1SizeDp, line2SizeDp, effectiveSizeDp, maxFitSizeDp;
         String sep = "  ";
         float measuredPx;
 
@@ -685,65 +736,122 @@ public final class SamsungClockPrefs {
             CharSequence styledTime24 = applyFontStyle(styled24, s.fontStyle());
             CharSequence styledTime12 = applyFontStyle(styled12, s.fontStyle());
             CharSequence styledDate = applyFontStyle(datePat, s.fontStyle());
-            float timeSizeDp = Math.max(7.5f, Math.min(12.0f, Math.round(s.textSizeDp() * 0.64f * 10f) / 10f));
-            float dateSizeDp = Math.max(6.0f, Math.min(9.5f, Math.round(s.textSizeDp() * 0.49f * 10f) / 10f));
             boolean dateTop = datePos == DATE_POS_ABOVE;
             line1Fmt24 = dateTop ? styledDate : styledTime24;
             line1Fmt12 = dateTop ? styledDate : styledTime12;
             line2Fmt24 = dateTop ? styledTime24 : styledDate;
             line2Fmt12 = dateTop ? styledTime12 : styledDate;
-            line1SizeDp = dateTop ? dateSizeDp : timeSizeDp;
-            line2SizeDp = dateTop ? timeSizeDp : dateSizeDp;
 
-            CharSequence s1 = DateFormat.format(s.is24h() ? line1Fmt24 : line1Fmt12, now);
-            CharSequence s2 = DateFormat.format(s.is24h() ? line2Fmt24 : line2Fmt12, now);
-            measuredPx = Math.max(measureLinePx(paint, dm, s1, line1SizeDp), measureLinePx(paint, dm, s2, line2SizeDp));
-            float measuredDp = (measuredPx / dm.density) + 2f;
-            if (measuredDp > maxTextWidthDp && measuredDp > 0f) {
-                float scale = maxTextWidthDp / measuredDp;
-                line1SizeDp = Math.max(6.5f, (float) (Math.floor(line1SizeDp * scale * 10f) / 10f));
-                line2SizeDp = Math.max(6.5f, (float) (Math.floor(line2SizeDp * scale * 10f) / 10f));
-                measuredPx = Math.max(measureLinePx(paint, dm, s1, line1SizeDp), measureLinePx(paint, dm, s2, line2SizeDp));
-            }
+            CharSequence[] s1 = formatSamples(s.is24h() ? line1Fmt24 : line1Fmt12, widthSamples);
+            CharSequence[] s2 = formatSamples(s.is24h() ? line2Fmt24 : line2Fmt12, widthSamples);
+            float refW = measureStackedWidthPx(paint, dm, s1, s2, dateTop, DEFAULT_TEXT_SIZE_DP);
+            int refH = measureStackedHeightPx(heightPaint, dm, DEFAULT_TEXT_SIZE_DP, line2MarginPx);
+            maxFitSizeDp = refineMaxFitDp(
+                    estimateMaxFitDp(DEFAULT_TEXT_SIZE_DP, refW, maxWidthPx, refH, maxHeightPx),
+                    dp -> measureStackedHeightPx(heightPaint, dm, dp, line2MarginPx) <= maxHeightPx
+                            && measureStackedWidthPx(paint, dm, s1, s2, dateTop, dp) <= maxWidthPx);
+            effectiveSizeDp = Math.min(s.textSizeDp(), maxFitSizeDp);
+            line1SizeDp = dateTop ? stackedDateDp(effectiveSizeDp) : stackedTimeDp(effectiveSizeDp);
+            line2SizeDp = dateTop ? stackedTimeDp(effectiveSizeDp) : stackedDateDp(effectiveSizeDp);
+            measuredPx = measureStackedWidthPx(paint, dm, s1, s2, dateTop, effectiveSizeDp);
         } else {
-            line1Fmt24 = buildInlineFormat(styled24, datePat, datePos, sep, isRtl, s.fontStyle());
-            line1Fmt12 = buildInlineFormat(styled12, datePat, datePos, sep, isRtl, s.fontStyle());
+            CharSequence tight24 = buildInlineFormat(styled24, datePat, datePos, " ", isRtl, s.fontStyle());
+            CharSequence tight12 = buildInlineFormat(styled12, datePat, datePos, " ", isRtl, s.fontStyle());
+            CharSequence[] tightSamples = formatSamples(s.is24h() ? tight24 : tight12, widthSamples);
+            float refW = measureMaxWidthPx(paint, dm, tightSamples, DEFAULT_TEXT_SIZE_DP);
+            int refH = measureLineHeightPx(heightPaint, dm, DEFAULT_TEXT_SIZE_DP);
+            maxFitSizeDp = refineMaxFitDp(
+                    estimateMaxFitDp(DEFAULT_TEXT_SIZE_DP, refW, maxWidthPx, refH, maxHeightPx),
+                    dp -> measureLineHeightPx(heightPaint, dm, dp) <= maxHeightPx
+                            && measureMaxWidthPx(paint, dm, tightSamples, dp) <= maxWidthPx);
+            effectiveSizeDp = Math.min(s.textSizeDp(), maxFitSizeDp);
+            line1SizeDp = effectiveSizeDp;
+            line2SizeDp = 0f;
             line2Fmt24 = "";
             line2Fmt12 = "";
-            line1SizeDp = s.textSizeDp();
-            line2SizeDp = 0f;
 
-            CharSequence sample = DateFormat.format(s.is24h() ? line1Fmt24 : line1Fmt12, now);
-            measuredPx = measureLinePx(paint, dm, sample, line1SizeDp);
-            float measuredDp = (measuredPx / dm.density) + 2f;
-            if (measuredDp > maxTextWidthDp) {
-                if (s.showDate()) {
+            if (s.showDate()) {
+                CharSequence wide24 = buildInlineFormat(styled24, datePat, datePos, "  ", isRtl, s.fontStyle());
+                CharSequence wide12 = buildInlineFormat(styled12, datePat, datePos, "  ", isRtl, s.fontStyle());
+                float widePx = measureMaxWidthPx(paint, dm, formatSamples(s.is24h() ? wide24 : wide12, widthSamples), line1SizeDp);
+                if (widePx <= maxWidthPx) {
+                    line1Fmt24 = wide24;
+                    line1Fmt12 = wide12;
+                    measuredPx = widePx;
+                } else {
                     sep = " ";
-                    line1Fmt24 = buildInlineFormat(styled24, datePat, datePos, sep, isRtl, s.fontStyle());
-                    line1Fmt12 = buildInlineFormat(styled12, datePat, datePos, sep, isRtl, s.fontStyle());
-                    sample = DateFormat.format(s.is24h() ? line1Fmt24 : line1Fmt12, now);
-                    measuredPx = measureLinePx(paint, dm, sample, line1SizeDp);
-                    measuredDp = (measuredPx / dm.density) + 2f;
+                    line1Fmt24 = tight24;
+                    line1Fmt12 = tight12;
+                    measuredPx = measureMaxWidthPx(paint, dm, tightSamples, line1SizeDp);
                 }
-                if (measuredDp > maxTextWidthDp && measuredDp > 0f) {
-                    line1SizeDp = Math.max(MIN_TEXT_SIZE_DP, (float) (Math.floor(line1SizeDp * (maxTextWidthDp / measuredDp) * 10f) / 10f));
-                    measuredPx = measureLinePx(paint, dm, sample, line1SizeDp);
-                }
+            } else {
+                line1Fmt24 = tight24;
+                line1Fmt12 = tight12;
+                measuredPx = measureMaxWidthPx(paint, dm, tightSamples, line1SizeDp);
             }
         }
 
+        int minWidthPx = Math.min((int) Math.ceil(maxWidthPx) + 2, (int) Math.ceil(measuredPx) + 2);
         String stockFmt24 = datePat.isEmpty() ? stockTime24 : (isRtl ? datePat + sep + stockTime24 : stockTime24 + sep + datePat);
         String stockFmt12 = datePat.isEmpty() ? stockTime12 : (isRtl ? datePat + sep + stockTime12 : stockTime12 + sep + datePat);
         return new ClockSpec(
                 line1Fmt24, line1Fmt12, line2Fmt24, line2Fmt12, stockFmt24, stockFmt12,
                 cardTime24, cardTime12, cardDatePattern, peekTitle, stacked, line1SizeDp, line2SizeDp,
-                (int) Math.ceil(measuredPx), s.textColor(), s.chipBgColor(),
+                effectiveSizeDp, maxFitSizeDp, minWidthPx, s.textColor(), s.chipBgColor(),
                 padStartDp, padEndDp, startMarginDp, endMarginDp);
     }
 
-    private static float measureLinePx(TextPaint paint, DisplayMetrics dm, CharSequence text, float sizeDp) {
+    private static CharSequence[] formatSamples(CharSequence fmt, Date[] dates) {
+        CharSequence[] out = new CharSequence[dates.length];
+        for (int i = 0; i < dates.length; i++) out[i] = DateFormat.format(fmt, dates[i]);
+        return out;
+    }
+
+    private static float estimateMaxFitDp(float refDp, float refW, float maxW, int refH, int maxH) {
+        float wScale = refW > 0f ? (maxW / refW) : 1f;
+        float hScale = refH > 0 ? ((float) maxH / refH) : 1f;
+        float est = refDp * Math.min(wScale, hScale);
+        return Math.max(AUTO_FIT_MIN_DP, Math.min(MAX_TEXT_SIZE_DP, (float) (Math.floor(est * 10f) / 10f)));
+    }
+
+    private interface SizeFitCheck {
+        boolean fits(float sizeDp);
+    }
+
+    private static float refineMaxFitDp(float cand, SizeFitCheck check) {
+        while (cand + 0.1f <= MAX_TEXT_SIZE_DP + 0.001f && check.fits(roundTenth(cand + 0.1f))) {
+            cand = roundTenth(cand + 0.1f);
+        }
+        while (cand > AUTO_FIT_MIN_DP + 0.001f && !check.fits(cand)) {
+            cand = roundTenth(cand - 0.1f);
+        }
+        return cand;
+    }
+
+    private static float measureStackedWidthPx(
+            TextPaint p, DisplayMetrics dm, CharSequence[] s1, CharSequence[] s2, boolean dateTop, float sizeDp) {
+        float l1 = dateTop ? stackedDateDp(sizeDp) : stackedTimeDp(sizeDp);
+        float l2 = dateTop ? stackedTimeDp(sizeDp) : stackedDateDp(sizeDp);
+        return Math.max(measureMaxWidthPx(p, dm, s1, l1), measureMaxWidthPx(p, dm, s2, l2));
+    }
+
+    private static int measureStackedHeightPx(TextPaint hp, DisplayMetrics dm, float sizeDp, int line2MarginPx) {
+        return measureLineHeightPx(hp, dm, stackedTimeDp(sizeDp))
+                + measureLineHeightPx(hp, dm, stackedDateDp(sizeDp))
+                + line2MarginPx;
+    }
+
+    private static int measureLineHeightPx(TextPaint hp, DisplayMetrics dm, float sizeDp) {
+        hp.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, sizeDp, dm));
+        Paint.FontMetricsInt fmi = hp.getFontMetricsInt();
+        return fmi.descent - fmi.ascent;
+    }
+
+    private static float measureMaxWidthPx(TextPaint paint, DisplayMetrics dm, CharSequence[] texts, float sizeDp) {
         paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, sizeDp, dm));
-        return Layout.getDesiredWidth(text, paint);
+        float max = 0f;
+        for (CharSequence t : texts) max = Math.max(max, Layout.getDesiredWidth(t, paint));
+        return max;
     }
 
     public static Typeface secFont(int weight) {
@@ -779,8 +887,9 @@ public final class SamsungClockPrefs {
                 .append(Integer.toHexString(s.textColor())).append('|')
                 .append(Integer.toHexString(s.chipBgColor())).append('|')
                 .append(s.textSizeDp()).append('|')
-                .append(s.leftGapDp()).append('|')
-                .append(s.rightGapDp()).append('|')
+                .append(s.effectiveLeftGapDp()).append('|')
+                .append(s.effectiveRightGapDp()).append('|')
+                .append(s.densityDpi()).append('|')
                 .append(cal.get(Calendar.YEAR)).append('-').append(cal.get(Calendar.DAY_OF_YEAR)).append('|')
                 .append((!s.fixedWidthHours() && h12 >= 10) ? '1' : '0').append('|')
                 .append(s.inCall() ? '1' : '0')

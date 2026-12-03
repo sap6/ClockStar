@@ -223,23 +223,22 @@ public final class ClockChipManager {
         int padRightPx = state.isRtl() ? padStartPx : padEndPx;
 
         RemoteViews chipRv = new RemoteViews(appCtx.getPackageName(), R.layout.chip_clock_seamless);
-        int padBottomPx = spec.stacked() ? Math.round(density) : 0;
-        chipRv.setViewPadding(R.id.status_bar_clock_container, padLeftPx, 0, padRightPx, padBottomPx);
+        chipRv.setViewPadding(R.id.status_bar_clock_container, padLeftPx, 0, padRightPx, 0);
         chipRv.setViewLayoutMargin(R.id.status_bar_clock_container, RemoteViews.MARGIN_START, spec.startMarginDp(), TypedValue.COMPLEX_UNIT_DIP);
         chipRv.setViewLayoutMargin(R.id.status_bar_clock_container, RemoteViews.MARGIN_END, spec.endMarginDp(), TypedValue.COMPLEX_UNIT_DIP);
-        // setMinWidth gives OngoingChipLayoutResolver the detached width without static text.
+        // Set size and minWidth before formats so TextClock measures with new metrics on reapply() and detached apply().
+        chipRv.setTextViewTextSize(R.id.status_bar_seconds_clock, TypedValue.COMPLEX_UNIT_DIP, spec.textSizeDp());
         chipRv.setInt(R.id.status_bar_seconds_clock, "setMinWidth", spec.minTextWidthPx());
+        chipRv.setTextColor(R.id.status_bar_seconds_clock, spec.textColor());
         chipRv.setCharSequence(R.id.status_bar_seconds_clock, "setFormat24Hour", spec.format24());
         chipRv.setCharSequence(R.id.status_bar_seconds_clock, "setFormat12Hour", spec.format12());
-        chipRv.setTextColor(R.id.status_bar_seconds_clock, spec.textColor());
-        chipRv.setTextViewTextSize(R.id.status_bar_seconds_clock, TypedValue.COMPLEX_UNIT_DIP, spec.textSizeDp());
         chipRv.setViewVisibility(R.id.status_bar_clock_line2, spec.stacked() ? View.VISIBLE : View.GONE);
+        if (spec.stacked()) {
+            chipRv.setTextViewTextSize(R.id.status_bar_clock_line2, TypedValue.COMPLEX_UNIT_DIP, spec.line2TextSizeDp());
+            chipRv.setTextColor(R.id.status_bar_clock_line2, spec.textColor());
+        }
         chipRv.setCharSequence(R.id.status_bar_clock_line2, "setFormat24Hour", spec.line2Format24());
         chipRv.setCharSequence(R.id.status_bar_clock_line2, "setFormat12Hour", spec.line2Format12());
-        if (spec.stacked()) {
-            chipRv.setTextColor(R.id.status_bar_clock_line2, spec.textColor());
-            chipRv.setTextViewTextSize(R.id.status_bar_clock_line2, TypedValue.COMPLEX_UNIT_DIP, spec.line2TextSizeDp());
-        }
 
         int tapAction = state.tapAction();
         PendingIntent tapPi = buildTapPendingIntent(appCtx, tapAction);

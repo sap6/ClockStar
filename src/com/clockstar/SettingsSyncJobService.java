@@ -26,6 +26,8 @@ public final class SettingsSyncJobService extends JobService {
     };
     private static final Uri[] WATCHED_URIS = {
         Settings.Secure.getUriFor("icon_blacklist"),
+        Settings.Secure.getUriFor("quickstar_indicator_hide_ongoing_chip"),
+        Settings.Secure.getUriFor("theme_customization_overlay_packages"),
         Settings.Global.getUriFor("quickstar_indicator_clock_date_format"),
         Settings.System.getUriFor("time_12_24"),
         Settings.System.getUriFor("status_bar_show_date"),
@@ -92,7 +94,7 @@ public final class SettingsSyncJobService extends JobService {
     }
 
     public static void scheduleBootReverify(Context c) {
-        scheduleDelayed(c, JOB_BOOT_REVERIFY, 3500L, 5500L);
+        scheduleDelayed(c, JOB_BOOT_REVERIFY, 3500L);
     }
 
     private static void scheduleContentSync(Context c, JobScheduler js) {
@@ -105,8 +107,7 @@ public final class SettingsSyncJobService extends JobService {
     }
 
     private static void scheduleClockBoundary(Context c, JobScheduler js, boolean fixedWidthHours) {
-        long delayMs = SamsungClockPrefs.computeMillisUntilNextClockBoundary(fixedWidthHours);
-        scheduleDelayed(c, js, JOB_12H_WIDTH_TICK, delayMs, delayMs + 2500L);
+        scheduleDelayed(c, js, JOB_12H_WIDTH_TICK, SamsungClockPrefs.computeMillisUntilNextClockBoundary(fixedWidthHours));
     }
 
     public static void resetCallSettleRetries(Context c) {
@@ -121,7 +122,7 @@ public final class SettingsSyncJobService extends JobService {
         int retries = p.getInt(SamsungClockPrefs.KEY_CALL_SETTLE_RETRIES, 0);
         if (retries >= MAX_CALL_SETTLE_RETRIES) return;
         p.edit().putInt(SamsungClockPrefs.KEY_CALL_SETTLE_RETRIES, retries + 1).apply();
-        scheduleDelayed(c, JOB_CALL_SETTLE, delayMs, delayMs + 750L);
+        scheduleDelayed(c, JOB_CALL_SETTLE, delayMs);
     }
 
     public static void cancelCallSettleCheck(Context c) {
@@ -136,13 +137,13 @@ public final class SettingsSyncJobService extends JobService {
         }
     }
 
-    private static void scheduleDelayed(Context c, int jobId, long minMs, long maxMs) {
+    private static void scheduleDelayed(Context c, int jobId, long minMs) {
         JobScheduler js = c.getSystemService(JobScheduler.class);
-        if (js != null) scheduleDelayed(c, js, jobId, minMs, maxMs);
+        if (js != null) scheduleDelayed(c, js, jobId, minMs);
     }
 
-    private static void scheduleDelayed(Context c, JobScheduler js, int jobId, long minMs, long maxMs) {
-        js.schedule(jobBuilder(c, jobId).setMinimumLatency(minMs).setOverrideDeadline(maxMs).build());
+    private static void scheduleDelayed(Context c, JobScheduler js, int jobId, long minMs) {
+        js.schedule(jobBuilder(c, jobId).setMinimumLatency(minMs).build());
     }
 
     private static JobInfo.Builder jobBuilder(Context c, int jobId) {

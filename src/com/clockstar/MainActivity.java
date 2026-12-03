@@ -62,6 +62,7 @@ public final class MainActivity extends Activity {
 
     private static final Uri[] OBSERVED_URIS = {
         Settings.Secure.getUriFor("icon_blacklist"),
+        Settings.Secure.getUriFor("theme_customization_overlay_packages"),
         Settings.Global.getUriFor("quickstar_indicator_clock_date_format"),
         Settings.System.getUriFor("time_12_24"),
         Settings.System.getUriFor("status_bar_show_date"),
@@ -77,6 +78,7 @@ public final class MainActivity extends Activity {
     private int textPrimary, textSecondary, dividerColor;
     private ColorStateList switchThumbTint, switchTrackTint;
     private LinearLayout contentColumn;
+    private AlertDialog activeDialog;
     private String lastUiSig;
 
     private final Shizuku.OnRequestPermissionResultListener shizukuPermListener =
@@ -166,12 +168,23 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        dismissActiveDialog();
         try {
             Shizuku.removeRequestPermissionResultListener(shizukuPermListener);
             Shizuku.removeBinderReceivedListener(shizukuBinderListener);
         } catch (Throwable ignored) {
         }
         super.onDestroy();
+    }
+
+    private void dismissActiveDialog() {
+        if (activeDialog != null) {
+            try {
+                activeDialog.dismiss();
+            } catch (Throwable ignored) {
+            }
+            activeDialog = null;
+        }
     }
 
     private boolean computeIsNightUi() {
@@ -242,6 +255,7 @@ public final class MainActivity extends Activity {
     private void refreshUi(SamsungClockPrefs.ClockState s) {
         if (contentColumn == null) return;
         lastUiSig = SamsungClockPrefs.computeStateSignature(s);
+        SamsungClockPrefs.ClockSpec spec = SamsungClockPrefs.buildClockSpec(this, s);
         contentColumn.removeAllViews();
 
         TextView title = makeLabel("ClockStar", 30f, textPrimary, 700);
@@ -250,9 +264,9 @@ public final class MainActivity extends Activity {
 
         if (!SetupCli.isFullSetupComplete(this)) addCard(buildSetupCard(), 16);
         addCard(buildMasterSwitchBar(s.enabled()), 12);
-        addCard(buildStatusBarPreviewCard(s), 16);
+        addCard(buildStatusBarPreviewCard(s, spec), 16);
         addCard(buildClockDateCard(s), 14);
-        addCard(buildAppearanceCard(s), 14);
+        addCard(buildAppearanceCard(s, spec), 14);
         addCard(buildActionCard(s), 14);
         addCard(buildUninstallCard(), 8);
     }
@@ -353,8 +367,8 @@ public final class MainActivity extends Activity {
         return bar;
     }
 
-    private View buildStatusBarPreviewCard(SamsungClockPrefs.ClockState s) {
-        SamsungClockPrefs.ClockSpec spec = SamsungClockPrefs.buildClockSpec(this, s);
+    private View buildStatusBarPreviewCard(
+            SamsungClockPrefs.ClockState s, SamsungClockPrefs.ClockSpec spec) {
         boolean darkSurface = s.darkTheme();
         boolean chipActive = s.enabled() && !s.inCall();
 
@@ -368,6 +382,7 @@ public final class MainActivity extends Activity {
         int stockColor = darkSurface ? SamsungClockPrefs.STATUS_BAR_LIGHT_TEXT : SamsungClockPrefs.STATUS_BAR_DARK_TEXT;
         int fgColor = chipActive ? spec.textColor() : stockColor;
         boolean stacked = chipActive && spec.stacked();
+        boolean dateTop = stacked && s.datePos() == SamsungClockPrefs.DATE_POS_ABOVE;
 
         LinearLayout clockBox = new LinearLayout(this);
         clockBox.setOrientation(LinearLayout.VERTICAL);
@@ -376,21 +391,23 @@ public final class MainActivity extends Activity {
                 chipActive ? spec.format24() : spec.stockFormat24(),
                 chipActive ? spec.format12() : spec.stockFormat12(),
                 chipActive ? spec.textSizeDp() : SamsungClockPrefs.DEFAULT_TEXT_SIZE_DP,
-                fgColor, chipActive && s.showSec()));
+                fgColor, chipActive && s.showSec() && !dateTop));
         if (stacked) {
             TextClock line2 = makePreviewClock(
-                    spec.line2Format24(), spec.line2Format12(), spec.line2TextSizeDp(), fgColor, s.showSec());
+                    spec.line2Format24(), spec.line2Format12(), spec.line2TextSizeDp(), fgColor, s.showSec() && dateTop);
             LinearLayout.LayoutParams l2Lp = lp(WRAP, WRAP);
             l2Lp.topMargin = dp(-2f);
             clockBox.addView(line2, l2Lp);
         }
 
-        LinearLayout.LayoutParams clockLp = lp(WRAP, WRAP);
+        LinearLayout.LayoutParams clockLp = lp(WRAP, dp(20));
         if (chipActive && spec.chipBgColor() != 0) {
-            clockBox.setBackground(makeStrokeDrawable(spec.chipBgColor(), 99f, 0));
-            clockBox.setPaddingRelative(dp(Math.max(2f, 5f + s.leftGapDp())), dp(2), dp(Math.max(2f, 5f + s.rightGapDp())), dp(2));
+            clockBox.setBackground(makeStrokeDrawable(spec.chipBgColor(), 10f, 0));
+            clockBox.setPaddingRelative(
+                    dp(5f + s.effectiveLeftGapDp()), 0, dp(5f + s.effectiveRightGapDp()), 0);
         } else if (chipActive) {
-            clockLp.setMarginStart(dp(s.leftGapDp()));
+            clockLp.setMarginStart(dp(s.effectiveLeftGapDp()));
+            clockLp.setMarginEnd(dp(s.effectiveRightGapDp()));
         }
         strip.addView(clockBox, clockLp);
         strip.addView(new View(this), new LinearLayout.LayoutParams(0, dp(1), 1f));
@@ -468,20 +485,16 @@ public final class MainActivity extends Activity {
         return card;
     }
 
-    private View buildAppearanceCard(SamsungClockPrefs.ClockState s) {
+    private View buildAppearanceCard(
+            SamsungClockPrefs.ClockState s, SamsungClockPrefs.ClockSpec spec) {
         LinearLayout card = makeRoundedCard(bgCard, 26);
         addRow(card, makePrefChoiceRow("Font style", FONT_LABELS, s.fontStyle(), SamsungClockPrefs.KEY_FONT_STYLE));
         addRow(card, makePrefChoiceRow("Text color", COLOR_LABELS, s.colorMode(), SamsungClockPrefs.KEY_TEXT_COLOR_MODE));
         addRow(card, makePrefChoiceRow("Background pill", PILL_LABELS, s.pillStyle(), SamsungClockPrefs.KEY_PILL_STYLE));
-        addRow(card, makeDpStepperRow("Text size", s.textSizeDp(),
-                SamsungClockPrefs.DEFAULT_TEXT_SIZE_DP, SamsungClockPrefs.MIN_TEXT_SIZE_DP, SamsungClockPrefs.MAX_TEXT_SIZE_DP,
-                false, SamsungClockPrefs.KEY_TEXT_SIZE_DP));
-        addRow(card, makeDpStepperRow("Left gap", s.leftGapDp(),
-                0f, SamsungClockPrefs.MIN_GAP_DP, SamsungClockPrefs.MAX_GAP_DP,
-                true, SamsungClockPrefs.KEY_START_OFFSET_DP));
-        addRow(card, makeDpStepperRow("Right gap", s.rightGapDp(),
-                0f, SamsungClockPrefs.MIN_GAP_DP, SamsungClockPrefs.MAX_GAP_DP,
-                true, SamsungClockPrefs.KEY_END_OFFSET_DP));
+        addRow(card, makeTextSizeStepperRow(s.textSizeDp(), spec));
+        float minGap = s.minGapDp();
+        addRow(card, makeGapStepperRow("Left gap", s.effectiveLeftGapDp(), minGap, SamsungClockPrefs.KEY_START_OFFSET_DP));
+        addRow(card, makeGapStepperRow("Right gap", s.effectiveRightGapDp(), minGap, SamsungClockPrefs.KEY_END_OFFSET_DP));
         card.setAlpha(s.enabled() ? 1f : 0.6f);
         return card;
     }
@@ -526,13 +539,17 @@ public final class MainActivity extends Activity {
     }
 
     private void showChoiceDialog(String title, String[] labels, int cur, IntConsumer onSelected) {
-        new AlertDialog.Builder(this)
+        dismissActiveDialog();
+        activeDialog = new AlertDialog.Builder(this)
                 .setTitle(title)
                 .setSingleChoiceItems(labels, cur, (d, which) -> {
                     applyChange(() -> onSelected.accept(which));
                     d.dismiss();
                 })
                 .setNegativeButton("Cancel", null)
+                .setOnDismissListener(d -> {
+                    if (activeDialog == d) activeDialog = null;
+                })
                 .show();
     }
 
@@ -587,23 +604,62 @@ public final class MainActivity extends Activity {
         return row;
     }
 
-    private View makeDpStepperRow(
-            String title, float cur, float def, float min, float max, boolean signed, String prefKey) {
+    private View makeTextSizeStepperRow(float stored, SamsungClockPrefs.ClockSpec spec) {
+        float eff = spec.effectiveSizeDp();
+        float maxFit = spec.maxFitSizeDp();
+        boolean atCap = eff >= maxFit - 0.05f && maxFit < SamsungClockPrefs.MAX_TEXT_SIZE_DP - 0.05f;
+        boolean modified = Math.abs(stored - SamsungClockPrefs.DEFAULT_TEXT_SIZE_DP) >= 0.01f;
+        String value = formatDpNum(eff) + " dp" + (atCap ? " (max)" : "");
+        boolean canShrink = eff > SamsungClockPrefs.MIN_TEXT_SIZE_DP + 0.05f;
+        boolean canGrow = eff < maxFit - 0.05f && stored < SamsungClockPrefs.MAX_TEXT_SIZE_DP - 0.01f;
+        Runnable onReset = modified
+                ? () -> applyChange(() -> SamsungClockPrefs.setDp(
+                        this, SamsungClockPrefs.KEY_TEXT_SIZE_DP,
+                        SamsungClockPrefs.DEFAULT_TEXT_SIZE_DP, SamsungClockPrefs.DEFAULT_TEXT_SIZE_DP,
+                        SamsungClockPrefs.MIN_TEXT_SIZE_DP, SamsungClockPrefs.MAX_TEXT_SIZE_DP))
+                : null;
+        Runnable onMinus = () -> {
+            float next = Math.max(
+                    SamsungClockPrefs.MIN_TEXT_SIZE_DP,
+                    (float) (Math.floor((eff - 0.05f) * 2.0f) / 2.0f));
+            applyChange(() -> SamsungClockPrefs.setDp(
+                    this, SamsungClockPrefs.KEY_TEXT_SIZE_DP, next,
+                    SamsungClockPrefs.DEFAULT_TEXT_SIZE_DP,
+                    SamsungClockPrefs.MIN_TEXT_SIZE_DP, SamsungClockPrefs.MAX_TEXT_SIZE_DP));
+        };
+        Runnable onPlus = () -> applyChange(() -> SamsungClockPrefs.setDp(
+                this, SamsungClockPrefs.KEY_TEXT_SIZE_DP, stored + 0.5f,
+                SamsungClockPrefs.DEFAULT_TEXT_SIZE_DP,
+                SamsungClockPrefs.MIN_TEXT_SIZE_DP, SamsungClockPrefs.MAX_TEXT_SIZE_DP));
+        return buildStepperRow("Text size", value, modified, onReset, canShrink, onMinus, canGrow, onPlus);
+    }
+
+    private View makeGapStepperRow(String title, float cur, float min, String prefKey) {
+        boolean modified = Math.abs(cur) >= 0.01f;
+        Runnable onReset = modified
+                ? () -> applyChange(() -> SamsungClockPrefs.setDp(this, prefKey, 0f, 0f, min, SamsungClockPrefs.MAX_GAP_DP))
+                : null;
+        return buildStepperRow(
+                title, formatSignedGapDp(cur), modified, onReset,
+                cur > min + 0.01f, () -> applyChange(() -> SamsungClockPrefs.setDp(this, prefKey, cur - 0.5f, 0f, min, SamsungClockPrefs.MAX_GAP_DP)),
+                cur < SamsungClockPrefs.MAX_GAP_DP - 0.01f, () -> applyChange(() -> SamsungClockPrefs.setDp(this, prefKey, cur + 0.5f, 0f, min, SamsungClockPrefs.MAX_GAP_DP)));
+    }
+
+    private View buildStepperRow(
+            String title, String value, boolean modified, Runnable onReset,
+            boolean canMinus, Runnable onMinus, boolean canPlus, Runnable onPlus) {
         LinearLayout row = makeRow(16, 11, title);
-        boolean modified = Math.abs(cur - def) >= 0.01f;
-        String value = signed ? formatSignedGapDp(cur) : (formatDpNum(cur) + " dp");
         TextView val = makeLabel(value, 13.5f, modified ? ACCENT_BLUE : textSecondary, 500);
         val.setFontFeatureSettings("tnum");
+        val.setSingleLine(true);
         val.setPadding(dp(8), dp(6), dp(10), dp(6));
-        if (modified) val.setOnClickListener(v -> applyChange(() -> SamsungClockPrefs.setDp(this, prefKey, def, def, min, max)));
+        if (onReset != null) val.setOnClickListener(v -> onReset.run());
         row.addView(val);
 
         LinearLayout.LayoutParams mLp = lp(dp(34), dp(34));
         mLp.setMarginEnd(dp(6));
-        row.addView(makeStepButton("−", cur > min + 0.01f,
-                () -> applyChange(() -> SamsungClockPrefs.setDp(this, prefKey, cur - 0.5f, def, min, max))), mLp);
-        row.addView(makeStepButton("+", cur < max - 0.01f,
-                () -> applyChange(() -> SamsungClockPrefs.setDp(this, prefKey, cur + 0.5f, def, min, max))), lp(dp(34), dp(34)));
+        row.addView(makeStepButton("−", canMinus, onMinus), mLp);
+        row.addView(makeStepButton("+", canPlus, onPlus), lp(dp(34), dp(34)));
         return row;
     }
 
