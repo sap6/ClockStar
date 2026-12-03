@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.provider.Settings;
+import android.text.format.DateFormat;
 
 public final class SettingsSyncJobService extends JobService {
     public static final int JOB_CONTENT_SYNC = 7710;
@@ -47,8 +48,10 @@ public final class SettingsSyncJobService extends JobService {
             if (ClockChipManager.isStateSynced(app, callState != SamsungClockPrefs.CALL_NONE)) {
                 JobScheduler js = app.getSystemService(JobScheduler.class);
                 if (js != null) {
+                    boolean fixedWidth = DateFormat.is24HourFormat(app)
+                            || ClockChipManager.getPrefs(app).getBoolean(SamsungClockPrefs.KEY_LEADING_ZERO_12H, false);
                     scheduleContentSync(app, js);
-                    scheduleClockBoundary(app, js);
+                    scheduleClockBoundary(app, js, fixedWidth);
                 }
                 if (callState == SamsungClockPrefs.CALL_AUDIO_ONLY) {
                     scheduleCallSettleIfUnderLimit(app, 650L);
@@ -75,13 +78,9 @@ public final class SettingsSyncJobService extends JobService {
         return false;
     }
 
-    public static void scheduleAll(Context c) {
+    public static void scheduleAll(Context c, boolean fixedWidthHours) {
         JobScheduler js = c.getSystemService(JobScheduler.class);
         if (js == null) return;
-        if (!ClockChipManager.isEnabled(c)) {
-            cancelAll(js);
-            return;
-        }
         scheduleContentSync(c, js);
         if (js.getPendingJob(JOB_PERIODIC_RENEW) == null) {
             js.schedule(jobBuilder(c, JOB_PERIODIC_RENEW)
@@ -89,7 +88,7 @@ public final class SettingsSyncJobService extends JobService {
                     .setPersisted(true)
                     .build());
         }
-        scheduleClockBoundary(c, js);
+        scheduleClockBoundary(c, js, fixedWidthHours);
     }
 
     public static void scheduleBootReverify(Context c) {
@@ -105,8 +104,8 @@ public final class SettingsSyncJobService extends JobService {
         js.schedule(b.setTriggerContentUpdateDelay(40L).setTriggerContentMaxDelay(150L).build());
     }
 
-    private static void scheduleClockBoundary(Context c, JobScheduler js) {
-        long delayMs = SamsungClockPrefs.computeMillisUntilNextClockBoundary(SamsungClockPrefs.is24Hour(c));
+    private static void scheduleClockBoundary(Context c, JobScheduler js, boolean fixedWidthHours) {
+        long delayMs = SamsungClockPrefs.computeMillisUntilNextClockBoundary(fixedWidthHours);
         scheduleDelayed(c, js, JOB_12H_WIDTH_TICK, delayMs, delayMs + 2500L);
     }
 
@@ -132,11 +131,9 @@ public final class SettingsSyncJobService extends JobService {
 
     public static void cancelAll(Context c) {
         JobScheduler js = c.getSystemService(JobScheduler.class);
-        if (js != null) cancelAll(js);
-    }
-
-    private static void cancelAll(JobScheduler js) {
-        for (int id : ALL_JOBS) js.cancel(id);
+        if (js != null) {
+            for (int id : ALL_JOBS) js.cancel(id);
+        }
     }
 
     private static void scheduleDelayed(Context c, int jobId, long minMs, long maxMs) {

@@ -19,7 +19,6 @@ import android.provider.AlarmClock;
 import android.provider.Settings;
 import android.service.notification.StatusBarNotification;
 import android.util.TypedValue;
-import android.view.View;
 import android.widget.RemoteViews;
 import java.util.LinkedHashSet;
 
@@ -74,8 +73,13 @@ public final class ClockChipManager {
     public static boolean isStateSynced(Context c, boolean inCall) {
         SharedPreferences p = getPrefs(c);
         LinkedHashSet<String> tokens = SamsungClockPrefs.readBlacklistTokens(c.getContentResolver());
-        boolean dark = SamsungClockPrefs.isSystemDarkTheme(c);
-        String sig = SamsungClockPrefs.computeStateSignature(c, p, tokens, dark, inCall);
+        String sig = SamsungClockPrefs.computeStateSignature(
+                SamsungClockPrefs.readState(c, p, tokens, inCall));
+        return isStateSynced(c, p, tokens, sig, inCall);
+    }
+
+    static boolean isStateSynced(
+            Context c, SharedPreferences p, LinkedHashSet<String> tokens, String sig, boolean inCall) {
         return sig.equals(p.getString(SamsungClockPrefs.KEY_LAST_SIGNATURE, ""))
                 && SamsungClockPrefs.isSecureStateHealthy(c, inCall, tokens)
                 && (inCall || isChipNotificationActive(c));
@@ -172,18 +176,9 @@ public final class ClockChipManager {
             return;
         }
 
-        int callState = enabled ? SamsungClockPrefs.readCallState(appCtx) : SamsungClockPrefs.CALL_NONE;
-        boolean inCall = callState != SamsungClockPrefs.CALL_NONE;
-        boolean wasChipActive = enabled && !inCall && isChipNotificationActive(appCtx);
-        boolean secureChanged = applySecureSettings(appCtx, prefs, enabled, inCall, false);
         LinkedHashSet<String> tokens = SamsungClockPrefs.readBlacklistTokens(appCtx.getContentResolver());
-        boolean darkTheme = SamsungClockPrefs.isSystemDarkTheme(appCtx);
-        String sig = SamsungClockPrefs.computeStateSignature(appCtx, prefs, tokens, darkTheme, inCall);
-        if (!sig.equals(prefs.getString(SamsungClockPrefs.KEY_LAST_SIGNATURE, ""))) {
-            prefs.edit().putString(SamsungClockPrefs.KEY_LAST_SIGNATURE, sig).apply();
-        }
-
         if (!enabled) {
+            applySecureSettings(appCtx, prefs, tokens, false, false, false);
             cancelPendingFollowUp();
             cancelChipNotifications(nm);
             SettingsSyncJobService.cancelAll(appCtx);
@@ -191,8 +186,18 @@ public final class ClockChipManager {
             return;
         }
 
+        int callState = SamsungClockPrefs.readCallState(appCtx);
+        boolean inCall = callState != SamsungClockPrefs.CALL_NONE;
+        boolean wasChipActive = !inCall && isChipNotificationActive(appCtx);
+        boolean secureChanged = applySecureSettings(appCtx, prefs, tokens, true, inCall, false);
+        SamsungClockPrefs.ClockState state = SamsungClockPrefs.readState(appCtx, prefs, tokens, inCall);
+        String sig = SamsungClockPrefs.computeStateSignature(state);
+        if (!sig.equals(prefs.getString(SamsungClockPrefs.KEY_LAST_SIGNATURE, ""))) {
+            prefs.edit().putString(SamsungClockPrefs.KEY_LAST_SIGNATURE, sig).apply();
+        }
+
         ensureChannelExists(appCtx);
-        SettingsSyncJobService.scheduleAll(appCtx);
+        SettingsSyncJobService.scheduleAll(appCtx, state.fixedWidthHours());
 
         if (inCall) {
             cancelPendingFollowUp();
@@ -209,13 +214,12 @@ public final class ClockChipManager {
         SettingsSyncJobService.resetCallSettleRetries(appCtx);
         SettingsSyncJobService.cancelCallSettleCheck(appCtx);
 
-        SamsungClockPrefs.ClockSpec spec = SamsungClockPrefs.buildClockSpec(appCtx, prefs, tokens, darkTheme);
+        SamsungClockPrefs.ClockSpec spec = SamsungClockPrefs.buildClockSpec(appCtx, state);
         float density = appCtx.getResources().getDisplayMetrics().density;
-        boolean isRtl = appCtx.getResources().getConfiguration().getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
         int padStartPx = Math.round(spec.padStartDp() * density);
         int padEndPx = Math.round(spec.padEndDp() * density);
-        int padLeftPx = isRtl ? padEndPx : padStartPx;
-        int padRightPx = isRtl ? padStartPx : padEndPx;
+        int padLeftPx = state.isRtl() ? padEndPx : padStartPx;
+        int padRightPx = state.isRtl() ? padStartPx : padEndPx;
 
         RemoteViews chipRv = new RemoteViews(
                 appCtx.getPackageName(),
@@ -230,8 +234,7 @@ public final class ClockChipManager {
         chipRv.setViewLayoutMargin(R.id.status_bar_seconds_clock, RemoteViews.MARGIN_START, spec.startMarginDp(), TypedValue.COMPLEX_UNIT_DIP);
         chipRv.setViewLayoutMargin(R.id.status_bar_seconds_clock, RemoteViews.MARGIN_END, spec.endMarginDp(), TypedValue.COMPLEX_UNIT_DIP);
 
-        int tapAction = SamsungClockPrefs.getInt(
-                prefs, SamsungClockPrefs.KEY_TAP_ACTION, SamsungClockPrefs.TAP_ACTION_CLOCK, SamsungClockPrefs.TAP_ACTION_SETTINGS);
+        int tapAction = state.tapAction();
         PendingIntent tapPi = buildTapPendingIntent(appCtx, tapAction);
         String tapSubtitle = TAP_SUBTITLES[tapAction];
 
@@ -255,7 +258,6 @@ public final class ClockChipManager {
         Bundle extras = new Bundle();
         extras.putInt("android.ongoingActivityNoti.style", 1);
         extras.putParcelable("android.ongoingActivityNoti.chipExpandedView", chipRv);
-        extras.putParcelable("android.ongoingActivityNoti.expandedRemoteView", cardRv);
         extras.putParcelable("android.ongoingActivityNoti.subScreenExpandedRemoteView", cardRv);
         extras.putInt("android.ongoingActivityNoti.chipBgColor", spec.chipBgColor());
         extras.putString("android.ongoingActivityNoti.primaryInfo", spec.peekDateTitle());
@@ -363,7 +365,8 @@ public final class ClockChipManager {
         else mainHandler().post(ClockChipManager::cancelPendingFollowUp);
         SharedPreferences prefs = getPrefs(appCtx);
         prefs.edit().putInt(KEY_MODE, 0).apply();
-        applySecureSettings(appCtx, prefs, false, false, true);
+        LinkedHashSet<String> tokens = SamsungClockPrefs.readBlacklistTokens(appCtx.getContentResolver());
+        applySecureSettings(appCtx, prefs, tokens, false, false, true);
         SettingsSyncJobService.cancelAll(appCtx);
         cancelChipNotifications(appCtx.getSystemService(NotificationManager.class));
     }
@@ -374,13 +377,18 @@ public final class ClockChipManager {
     }
 
     private static boolean applySecureSettings(
-            Context c, SharedPreferences prefs, boolean enabled, boolean inCall, boolean forceRestore) {
+            Context c,
+            SharedPreferences prefs,
+            LinkedHashSet<String> tokens,
+            boolean enabled,
+            boolean inCall,
+            boolean forceRestore) {
         if (!SamsungClockPrefs.hasWriteSecureSettings(c)) return false;
         boolean changed = false;
         try {
             ContentResolver cr = c.getContentResolver();
             if (!enabled) {
-                changed |= SamsungClockPrefs.restoreOriginalClockState(c, prefs);
+                changed |= SamsungClockPrefs.restoreOriginalClockState(cr, prefs, tokens);
                 if (prefs.contains(KEY_ORIG_HIDE_OA)) {
                     changed |= putSecureIntIfChanged(
                             cr, "quickstar_indicator_hide_ongoing_chip", prefs.getInt(KEY_ORIG_HIDE_OA, 1));
@@ -394,7 +402,7 @@ public final class ClockChipManager {
                     int cur = Settings.Secure.getInt(cr, "quickstar_indicator_hide_ongoing_chip", 1);
                     prefs.edit().putInt(KEY_ORIG_HIDE_OA, cur).apply();
                 }
-                changed |= SamsungClockPrefs.applyClockVisibilityTokens(c, prefs, !inCall);
+                changed |= SamsungClockPrefs.applyClockVisibilityTokens(cr, prefs, tokens, !inCall);
                 changed |= putSecureIntIfChanged(cr, "quickstar_indicator_hide_ongoing_chip", 1);
                 changed |= putSecureIntIfChanged(cr, "enable_notification_nowbar_test", 1);
             }
