@@ -381,7 +381,7 @@ public final class MainActivity extends Activity {
             TextClock line2 = makePreviewClock(
                     spec.line2Format24(), spec.line2Format12(), spec.line2TextSizeDp(), fgColor, s.showSec());
             LinearLayout.LayoutParams l2Lp = lp(WRAP, WRAP);
-            l2Lp.topMargin = dp(-1.5f);
+            l2Lp.topMargin = dp(-2f);
             clockBox.addView(line2, l2Lp);
         }
 
@@ -401,15 +401,15 @@ public final class MainActivity extends Activity {
     private TextClock makePreviewClock(
             CharSequence fmt24, CharSequence fmt12, float sizeDp, int color, boolean tickSeconds) {
         TextClock clock = new TextClock(this);
-        clock.setFormat24Hour(fmt24);
-        clock.setFormat12Hour(fmt12);
+        clock.setTypeface(SamsungClockPrefs.secFont(600));
         clock.setTextSize(TypedValue.COMPLEX_UNIT_DIP, sizeDp);
         clock.setTextColor(color);
-        clock.setTypeface(SamsungClockPrefs.secFont(600));
         clock.setFontFeatureSettings("tnum");
         clock.setIncludeFontPadding(false);
-        clock.setSingleLine(true);
+        clock.setMaxLines(1);
         clock.setEllipsize(null);
+        clock.setFormat24Hour(fmt24);
+        clock.setFormat12Hour(fmt12);
         clock.setRequestedFrameRate(tickSeconds ? 1.0f : View.REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE);
         return clock;
     }

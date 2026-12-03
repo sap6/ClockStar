@@ -685,8 +685,8 @@ public final class SamsungClockPrefs {
             CharSequence styledTime24 = applyFontStyle(styled24, s.fontStyle());
             CharSequence styledTime12 = applyFontStyle(styled12, s.fontStyle());
             CharSequence styledDate = applyFontStyle(datePat, s.fontStyle());
-            float timeSizeDp = Math.max(8f, Math.min(13.5f, Math.round(s.textSizeDp() * 0.72f * 10f) / 10f));
-            float dateSizeDp = Math.max(6.5f, Math.min(10.5f, Math.round(s.textSizeDp() * 0.55f * 10f) / 10f));
+            float timeSizeDp = Math.max(7.5f, Math.min(12.0f, Math.round(s.textSizeDp() * 0.64f * 10f) / 10f));
+            float dateSizeDp = Math.max(6.0f, Math.min(9.5f, Math.round(s.textSizeDp() * 0.49f * 10f) / 10f));
             boolean dateTop = datePos == DATE_POS_ABOVE;
             line1Fmt24 = dateTop ? styledDate : styledTime24;
             line1Fmt12 = dateTop ? styledDate : styledTime12;

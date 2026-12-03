@@ -38,7 +38,7 @@
             android:id="@+id/status_bar_clock_line2"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="-1.5dp"
+            android:layout_marginTop="-2dp"
             android:visibility="gone"
             android:gravity="center_vertical|start"
             android:singleLine="true"

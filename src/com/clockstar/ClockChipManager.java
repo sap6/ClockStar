@@ -223,7 +223,8 @@ public final class ClockChipManager {
         int padRightPx = state.isRtl() ? padStartPx : padEndPx;
 
         RemoteViews chipRv = new RemoteViews(appCtx.getPackageName(), R.layout.chip_clock_seamless);
-        chipRv.setViewPadding(R.id.status_bar_clock_container, padLeftPx, 0, padRightPx, 0);
+        int padBottomPx = spec.stacked() ? Math.round(density) : 0;
+        chipRv.setViewPadding(R.id.status_bar_clock_container, padLeftPx, 0, padRightPx, padBottomPx);
         chipRv.setViewLayoutMargin(R.id.status_bar_clock_container, RemoteViews.MARGIN_START, spec.startMarginDp(), TypedValue.COMPLEX_UNIT_DIP);
         chipRv.setViewLayoutMargin(R.id.status_bar_clock_container, RemoteViews.MARGIN_END, spec.endMarginDp(), TypedValue.COMPLEX_UNIT_DIP);
         // setMinWidth gives OngoingChipLayoutResolver the detached width without static text.
