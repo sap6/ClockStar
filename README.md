@@ -8,11 +8,10 @@ Status bar clock customisation for Samsung One UI 7+.
 
 - Seconds, date, and 12/24-hour formatting
 - Font, size, color, pill background, and spacing
-- Popup tap shortcut (Clock, Calendar, or settings)
 
 ## Setup
 
-1. Install the APK from [Releases](../../releases).
+1. Install the APK from [Releases](https://github.com/sap6/ClockStar/releases).
 2. Grant one-time permissions with [Shizuku](https://shizuku.rikka.app/) (**Settings > Apps > ClockStar > Configure in ClockStar > Grant with Shizuku**), or over ADB:
 
    ```sh
